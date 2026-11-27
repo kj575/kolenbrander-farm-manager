@@ -1,0 +1,272 @@
+import { useState } from 'react';
+import { useApp } from '../App';
+import type { Block, Meter, MeterKind, Profile } from '../data/types';
+import { blocksOn, targetOn } from '../lib/calc';
+import { addDays, fmtDate, fmtDateTime, fmtNum, saDate, uuid } from '../lib/format';
+import { useAsync } from '../components/common';
+
+export function SettingsPage() {
+  const { api, config, reloadConfig, profile } = useApp();
+  const today = saDate();
+  const ro = profile.role !== 'admin';
+  const [farm, setFarm] = useState(config.farm);
+  const [err, setErr] = useState<string | null>(null);
+  const [ok, setOk] = useState<string | null>(null);
+  const current = blocksOn(config.blocks, today);
+  const t = targetOn(config.targets, today);
+  const [tgt, setTgt] = useState({ effective_from: today, litres_per_tree: String(t?.litres_per_tree ?? 40), green_min_pct: String(t?.green_min_pct ?? 90), green_max_pct: String(t?.green_max_pct ?? 115), orange_min_pct: String(t?.orange_min_pct ?? 70), red_above_pct: String(t?.red_above_pct ?? 130), daily_limit_litres: String(t?.daily_limit_litres ?? ''), notes: '' });
+  const alerts = config.settings.alerts ?? {};
+  const [al, setAl] = useState(alerts);
+  const defaults = config.settings.irrigation_defaults ?? { blocks_simultaneous: 2, minutes_per_block: 30 };
+  const [def, setDef] = useState(defaults);
+  const run = async (fn: () => Promise<void>, msg: string) => { setErr(null); setOk(null); try { await fn(); await reloadConfig(); setOk(msg); } catch (e: any) { setErr(e.message); } };
+  const trees = current.reduce((s, b) => s + b.trees, 0);
+  const ha = current.reduce((s, b) => s + Number(b.hectares), 0);
+
+  return (
+    <>
+      <h1>Farm settings</h1>
+      {ok && <div className="ok">{ok}</div>}{err && <div className="error">{err}</div>}
+      <div className="card">
+        <h3>Farm</h3>
+        <div className="grid two">
+          {(['name', 'location', 'crop', 'tree_spacing', 'irrigation_system'] as const).map((k) => <label key={k} className="field"><span>{k.replace('_', ' ')}</span><input disabled={ro} value={(farm[k] as string) ?? ''} onChange={(e) => setFarm({ ...farm, [k]: e.target.value })} /></label>)}
+          <label className="field"><span>Year planted</span><input disabled={ro} type="number" value={farm.year_planted ?? ''} onChange={(e) => setFarm({ ...farm, year_planted: Number(e.target.value) })} /></label>
+        </div>
+        {!ro && <button className="btn" onClick={() => run(() => api.saveFarm(farm), 'Farm saved')}>Save farm</button>}
+      </div>
+
+      <div className="card">
+        <h3>Blocks</h3>
+        <p className="small muted">Current totals: <b>{fmtNum(trees)} trees</b>, <b>{fmtNum(ha, 2)} ha</b>, {current.length} blocks. {config.varieties.map((v) => `${v.name}: ${fmtNum(current.filter((b) => b.variety_id === v.id).reduce((s, b) => s + Number(b.hectares), 0), 2)} ha`).join(' · ')}.
+          Changing trees or hectares creates a new version from a chosen date, so past days keep the figures that applied then.</p>
+        <div className="table-wrap"><table className="data">
+          <thead><tr><th>Code</th><th>Name</th><th>Variety</th><th className="num">Hectares</th><th className="num">Trees</th><th>Since</th><th></th></tr></thead>
+          <tbody>{current.map((b) => <BlockRow key={b.id} b={b} ro={ro} onSaved={() => run(async () => {}, 'Block saved')} />)}</tbody>
+        </table></div>
+        {!ro && <AddBlock onSaved={() => run(async () => {}, 'Block added')} next={current.length + 1} />}
+        <details className="mt"><summary className="small">Block history (all versions)</summary>
+          <table className="data small"><tbody>{[...config.blocks].sort((a, b) => a.block_code.localeCompare(b.block_code) || a.effective_from.localeCompare(b.effective_from)).map((b) => <tr key={b.id}><td>{b.block_code}</td><td>{fmtDate(b.effective_from)} – {b.effective_to ? fmtDate(b.effective_to) : 'current'}</td><td className="num">{b.hectares} ha</td><td className="num">{b.trees} trees</td></tr>)}</tbody></table></details>
+      </div>
+
+      <div className="card">
+        <h3>Irrigation target & traffic-light thresholds</h3>
+        <p className="small muted">Current: <b>{t?.litres_per_tree} L/tree/day</b> = {fmtNum((t?.litres_per_tree ?? 0) * trees)} L for {fmtNum(trees)} trees, since {fmtDate(t?.effective_from)}. A new target applies from its start date only; historical performance never changes.</p>
+        {!ro && <>
+          <div className="grid">
+            <label className="field"><span>Applies from</span><input type="date" value={tgt.effective_from} onChange={(e) => setTgt({ ...tgt, effective_from: e.target.value })} /></label>
+            <label className="field"><span>Litres per tree per day</span><input value={tgt.litres_per_tree} onChange={(e) => setTgt({ ...tgt, litres_per_tree: e.target.value })} /></label>
+            <label className="field"><span>Green from % of target</span><input value={tgt.green_min_pct} onChange={(e) => setTgt({ ...tgt, green_min_pct: e.target.value })} /></label>
+            <label className="field"><span>Green up to %</span><input value={tgt.green_max_pct} onChange={(e) => setTgt({ ...tgt, green_max_pct: e.target.value })} /></label>
+            <label className="field"><span>Red below %</span><input value={tgt.orange_min_pct} onChange={(e) => setTgt({ ...tgt, orange_min_pct: e.target.value })} /></label>
+            <label className="field"><span>Red above %</span><input value={tgt.red_above_pct} onChange={(e) => setTgt({ ...tgt, red_above_pct: e.target.value })} /></label>
+            <label className="field"><span>Daily limit (litres, optional)</span><input value={tgt.daily_limit_litres} onChange={(e) => setTgt({ ...tgt, daily_limit_litres: e.target.value })} /></label>
+          </div>
+          <button className="btn" onClick={() => run(() => api.addTarget({ effective_from: tgt.effective_from, litres_per_tree: Number(tgt.litres_per_tree), green_min_pct: Number(tgt.green_min_pct), green_max_pct: Number(tgt.green_max_pct), orange_min_pct: Number(tgt.orange_min_pct), red_above_pct: Number(tgt.red_above_pct), daily_limit_litres: tgt.daily_limit_litres ? Number(tgt.daily_limit_litres) : null, notes: tgt.notes || null }), 'New target saved')}>Add target from this date</button>
+        </>}
+        <table className="data small mt"><thead><tr><th>From</th><th className="num">L/tree</th><th className="num">Green</th><th className="num">Red below / above</th></tr></thead>
+          <tbody>{[...config.targets].reverse().map((x) => <tr key={x.id}><td>{fmtDate(x.effective_from)}</td><td className="num">{x.litres_per_tree}</td><td className="num">{x.green_min_pct}–{x.green_max_pct}%</td><td className="num">{x.orange_min_pct}% / {x.red_above_pct}%</td></tr>)}</tbody></table>
+      </div>
+
+      <MetersCard ro={ro} onSaved={() => run(async () => {}, 'Meter saved')} />
+
+      <div className="card">
+        <h3>Operator defaults</h3>
+        <div className="row"><label>Minutes per block <input type="number" disabled={ro} value={def.minutes_per_block} onChange={(e) => setDef({ ...def, minutes_per_block: Number(e.target.value) })} style={{ width: 90 }} /></label>
+          <label>Blocks at the same time <input type="number" disabled={ro} value={def.blocks_simultaneous} onChange={(e) => setDef({ ...def, blocks_simultaneous: Number(e.target.value) })} style={{ width: 90 }} /></label>
+          {!ro && <button className="btn" onClick={() => run(() => api.saveSetting('irrigation_defaults', def), 'Defaults saved')}>Save</button>}</div>
+      </div>
+
+      <div className="card">
+        <h3>Alerts & notifications</h3>
+        <div className="grid two">
+          {Object.entries({ missing_report: 'Scheduled report not submitted', opening_mismatch: 'Opening ≠ previous closing', unusual_consumption: 'Unusually high/low consumption or limit exceeded', instruction_incomplete: 'Instruction not received/completed', missing_photo: 'Meter photo missing', open_problem: 'Leak or equipment problem reported', unsynced: 'Phone records not synchronised / rejected' }).map(([k, label]) => (
+            <label key={k} className="small"><input type="checkbox" disabled={ro} checked={al.enabled?.[k] ?? true} onChange={(e) => setAl({ ...al, enabled: { ...al.enabled, [k]: e.target.checked } })} /> {label}</label>))}
+        </div>
+        <div className="row mt">
+          <label className="small">Report due by (hour) <input type="number" disabled={ro} value={al.report_cutoff_hour ?? 18} onChange={(e) => setAl({ ...al, report_cutoff_hour: Number(e.target.value) })} style={{ width: 80 }} /></label>
+          <label className="small">Reading mismatch tolerance m³ <input type="number" disabled={ro} value={al.opening_tolerance_m3 ?? 0.5} onChange={(e) => setAl({ ...al, opening_tolerance_m3: Number(e.target.value) })} style={{ width: 80 }} /></label>
+          <label className="small">Unsynced after (hours) <input type="number" disabled={ro} value={al.unsynced_hours ?? 6} onChange={(e) => setAl({ ...al, unsynced_hours: Number(e.target.value) })} style={{ width: 80 }} /></label>
+        </div>
+        <h3 className="mt">Email notifications</h3>
+        <div className="row">
+          <label className="small"><input type="checkbox" disabled={ro} checked={!!al.email?.enabled} onChange={(e) => setAl({ ...al, email: { ...al.email, enabled: e.target.checked } })} /> Send email</label>
+          <label className="small">To <input disabled={ro} value={(al.email?.recipients ?? []).join(', ')} onChange={(e) => setAl({ ...al, email: { ...al.email, recipients: e.target.value.split(',').map((s: string) => s.trim()).filter(Boolean) } })} style={{ width: 260 }} /></label>
+          <label className="small">Minimum level <select disabled={ro} value={al.email?.min_severity ?? 'red'} onChange={(e) => setAl({ ...al, email: { ...al.email, min_severity: e.target.value } })} style={{ width: 130 }}><option value="red">Red only</option><option value="orange">Orange and red</option></select></label>
+          <label className="small">Quiet hours <input type="number" disabled={ro} value={al.email?.quiet_start_hour ?? 20} onChange={(e) => setAl({ ...al, email: { ...al.email, quiet_start_hour: Number(e.target.value) } })} style={{ width: 64 }} />–<input type="number" disabled={ro} value={al.email?.quiet_end_hour ?? 6} onChange={(e) => setAl({ ...al, email: { ...al.email, quiet_end_hour: Number(e.target.value) } })} style={{ width: 64 }} /></label>
+        </div>
+        <p className="small muted">Emails are sent by the scheduled “daily-alerts” function (see docs/DEPLOYMENT.md). Each alert is emailed once.</p>
+        {!ro && <button className="btn" onClick={() => run(() => api.saveSetting('alerts', al), 'Alert settings saved')}>Save alert settings</button>}
+      </div>
+    </>
+  );
+}
+
+function BlockRow({ b, ro, onSaved }: { b: Block; ro: boolean; onSaved: () => void }) {
+  const { api, config } = useApp();
+  const [edit, setEdit] = useState(false);
+  const [v, setV] = useState({ name: b.name, variety_id: b.variety_id, hectares: String(b.hectares), trees: String(b.trees), from: saDate() });
+  if (!edit) return <tr><td>{b.block_code}</td><td>{b.name}</td><td>{config.varieties.find((x) => x.id === b.variety_id)?.name}</td><td className="num">{fmtNum(Number(b.hectares), 3)}</td><td className="num">{fmtNum(b.trees)}</td><td>{fmtDate(b.effective_from)}</td><td>{!ro && <button className="btn ghost small" onClick={() => setEdit(true)}>Edit</button>}</td></tr>;
+  const sizeChanged = Number(v.hectares) !== Number(b.hectares) || Number(v.trees) !== b.trees;
+  return (
+    <tr><td>{b.block_code}</td><td><input value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} /></td>
+      <td><select value={v.variety_id ?? ''} onChange={(e) => setV({ ...v, variety_id: Number(e.target.value) })}>{config.varieties.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></td>
+      <td><input value={v.hectares} onChange={(e) => setV({ ...v, hectares: e.target.value })} style={{ width: 90 }} /></td><td><input value={v.trees} onChange={(e) => setV({ ...v, trees: e.target.value })} style={{ width: 90 }} /></td>
+      <td>{sizeChanged && <><span className="small">New size from</span><input type="date" value={v.from} onChange={(e) => setV({ ...v, from: e.target.value })} /></>}</td>
+      <td><button className="btn small" onClick={async () => {
+        if (sizeChanged) {
+          if (v.from <= b.effective_from) return alert('The new size must start after ' + fmtDate(b.effective_from));
+          await api.saveBlockVersion({ block_code: b.block_code, name: v.name, variety_id: v.variety_id, hectares: Number(v.hectares), trees: Number(v.trees), sort_order: b.sort_order, effective_from: v.from, notes: b.notes ?? null }, addDays(v.from, -1));
+        } else await api.saveBlockVersion({ ...b, name: v.name, variety_id: v.variety_id }, null);
+        setEdit(false); onSaved();
+      }}>Save</button></td></tr>
+  );
+}
+
+function AddBlock({ next, onSaved }: { next: number; onSaved: () => void }) {
+  const { api, config } = useApp();
+  const [open, setOpen] = useState(false);
+  const [v, setV] = useState({ code: `B${String(next).padStart(2, '0')}`, name: `Block ${next}`, variety_id: config.varieties[0]?.id ?? null, hectares: '', trees: '', from: saDate() });
+  if (!open) return <button className="btn secondary small mt" onClick={() => setOpen(true)}>+ Add block</button>;
+  return (
+    <div className="row mt"><input value={v.code} onChange={(e) => setV({ ...v, code: e.target.value })} style={{ width: 80 }} /><input value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} style={{ width: 140 }} />
+      <select value={v.variety_id ?? ''} onChange={(e) => setV({ ...v, variety_id: Number(e.target.value) })} style={{ width: 100 }}>{config.varieties.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+      <input placeholder="ha" value={v.hectares} onChange={(e) => setV({ ...v, hectares: e.target.value })} style={{ width: 80 }} /><input placeholder="trees" value={v.trees} onChange={(e) => setV({ ...v, trees: e.target.value })} style={{ width: 80 }} />
+      <input type="date" value={v.from} onChange={(e) => setV({ ...v, from: e.target.value })} style={{ width: 160 }} />
+      <button className="btn small" onClick={async () => { await api.saveBlockVersion({ block_code: v.code, name: v.name, variety_id: v.variety_id, hectares: Number(v.hectares), trees: Number(v.trees), sort_order: next, effective_from: v.from, notes: null }, null); setOpen(false); onSaved(); }}>Add</button></div>
+  );
+}
+
+const KIND_LABEL: Record<MeterKind, string> = { orchard_irrigation: 'Orchard irrigation (water applied to trees)', river_abstraction: 'River water pumped', borehole: 'Borehole water pumped', dam_transfer: 'Transfer between dams', other_supply: 'Other supply' };
+
+function MetersCard({ ro, onSaved }: { ro: boolean; onSaved: () => void }) {
+  const { api, config } = useApp();
+  const [m, setM] = useState<Partial<Meter> | null>(null);
+  const [replace, setReplace] = useState<Meter | null>(null);
+  const [r, setR] = useState({ date: saDate(), finalOld: '', startNew: '0', name: 'Replacement orchard meter', serial: '' });
+  return (
+    <div className="card">
+      <h3>Water meters</h3>
+      <p className="small muted">The orchard irrigation meter measures water applied to the trees. Supply meters (river, borehole, dam transfers) are recorded separately and never added to irrigation totals. A replaced meter keeps its history; consumption is never calculated across two meters.</p>
+      <table className="data"><thead><tr><th>Meter</th><th>Type</th><th>Installed</th><th>Removed</th><th></th></tr></thead>
+        <tbody>{config.meters.map((x) => <tr key={x.id}><td>{x.name} {x.is_primary && <span className="badge green">primary</span>}<div className="small muted">{x.serial_number}</div></td><td className="small">{KIND_LABEL[x.kind]}</td><td>{fmtDate(x.installed_on)}</td><td>{x.removed_on ? fmtDate(x.removed_on) : '—'}</td>
+          <td>{!ro && !x.removed_on && x.kind === 'orchard_irrigation' && <button className="btn ghost small" onClick={() => setReplace(x)}>Replace meter</button>}</td></tr>)}</tbody></table>
+      {!ro && !m && <button className="btn secondary small mt" onClick={() => setM({ kind: 'river_abstraction', installed_on: saDate(), name: '' })}>+ Add supply meter</button>}
+      {m && <div className="row mt"><input placeholder="Name" value={m.name} onChange={(e) => setM({ ...m, name: e.target.value })} style={{ width: 200 }} />
+        <select value={m.kind} onChange={(e) => setM({ ...m, kind: e.target.value as MeterKind })} style={{ width: 240 }}>{(Object.keys(KIND_LABEL) as MeterKind[]).filter((k) => k !== 'orchard_irrigation').map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}</select>
+        <input type="date" value={m.installed_on} onChange={(e) => setM({ ...m, installed_on: e.target.value })} style={{ width: 160 }} />
+        <button className="btn small" onClick={async () => { await api.saveMeter({ ...(m as any), unit: 'm3', initial_reading: 0, is_primary: false }); setM(null); onSaved(); }}>Save</button></div>}
+      {replace && (
+        <div className="card mt" style={{ borderColor: 'var(--orange)' }}>
+          <h3>Replace {replace.name}</h3>
+          <div className="row"><label className="small">Date of replacement<br /><input type="date" value={r.date} onChange={(e) => setR({ ...r, date: e.target.value })} /></label>
+            <label className="small">New meter name<br /><input value={r.name} onChange={(e) => setR({ ...r, name: e.target.value })} /></label>
+            <label className="small">Serial<br /><input value={r.serial} onChange={(e) => setR({ ...r, serial: e.target.value })} /></label>
+            <label className="small">New meter starting reading<br /><input value={r.startNew} onChange={(e) => setR({ ...r, startNew: e.target.value })} /></label></div>
+          <div className="row mt"><button className="btn" onClick={async () => {
+            await api.saveMeter({ id: replace.id, name: replace.name, kind: replace.kind, installed_on: replace.installed_on, removed_on: addDays(r.date, -1) >= replace.installed_on ? addDays(r.date, -1) : r.date, is_primary: false });
+            await api.saveMeter({ name: r.name, kind: 'orchard_irrigation', installed_on: r.date, initial_reading: Number(r.startNew), serial_number: r.serial || null, is_primary: true, replaces_meter_id: replace.id, unit: 'm3' } as any);
+            setReplace(null); onSaved();
+          }}>Confirm replacement</button><button className="btn secondary" onClick={() => setReplace(null)}>Cancel</button></div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------
+export function UsersPage() {
+  const { api, profile } = useApp();
+  const users = useAsync(() => api.listProfiles(), [api]);
+  const [n, setN] = useState({ email: '', password: '', full_name: '', role: 'operator' as Profile['role'] });
+  const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  if (profile.role !== 'admin') return <div className="card">Only management can manage users.</div>;
+  return (
+    <>
+      <h1>Users</h1>
+      <div className="card"><div className="table-wrap"><table className="data">
+        <thead><tr><th>Name</th><th>Role</th><th>Status</th><th></th></tr></thead>
+        <tbody>{(users.data ?? []).map((u) => <tr key={u.id}><td>{u.full_name}<div className="small muted">{u.email}</div></td>
+          <td><select value={u.role} disabled={u.id === profile.id} onChange={async (e) => { await api.updateProfile(u.id, { role: e.target.value as Profile['role'] }); users.reload(); }} style={{ width: 150 }}>
+            <option value="operator">Operator (Levy)</option><option value="admin">Administrator</option><option value="viewer">Viewer (read-only)</option></select></td>
+          <td>{u.active ? <span className="badge green">active</span> : <span className="badge orange">inactive</span>}</td>
+          <td>{u.id !== profile.id && <button className="btn ghost small" onClick={async () => { await api.updateProfile(u.id, { active: !u.active }); users.reload(); }}>{u.active ? 'Deactivate' : 'Activate'}</button>}</td></tr>)}</tbody>
+      </table></div></div>
+      <div className="card"><h3>Add user</h3>
+        <div className="grid two">
+          <label className="field"><span>Full name</span><input value={n.full_name} onChange={(e) => setN({ ...n, full_name: e.target.value })} /></label>
+          <label className="field"><span>Email (login name)</span><input value={n.email} onChange={(e) => setN({ ...n, email: e.target.value })} placeholder="levy@yourfarm.co.za" /></label>
+          <label className="field"><span>Password (min 8 characters)</span><input value={n.password} onChange={(e) => setN({ ...n, password: e.target.value })} /></label>
+          <label className="field"><span>Role</span><select value={n.role} onChange={(e) => setN({ ...n, role: e.target.value as Profile['role'] })}><option value="operator">Operator</option><option value="admin">Administrator</option><option value="viewer">Viewer</option></select></label>
+        </div>
+        {err && <div className="error">{err}</div>}{msg && <div className="ok">{msg}</div>}
+        <button className="btn" onClick={async () => { setErr(null); setMsg(null); if (n.password.length < 8) return setErr('Password must be at least 8 characters'); try { await api.createUser(n.email.trim(), n.password, n.full_name.trim(), n.role); setMsg(`Created ${n.full_name}. Give them the email and password.`); setN({ email: '', password: '', full_name: '', role: 'operator' }); users.reload(); } catch (e: any) { setErr(e.message); } }}>Create user</button>
+      </div>
+      <SyncDevices />
+    </>
+  );
+}
+
+function SyncDevices() {
+  const { api } = useApp();
+  const d = useAsync(() => api.deviceStatuses(), [api]);
+  const users = useAsync(() => api.listProfiles(), [api]);
+  return (
+    <div className="card"><h3>Phones & synchronisation</h3>
+      <table className="data"><thead><tr><th>User</th><th>Last contact</th><th className="num">Waiting</th><th className="num">Rejected</th><th>Version</th></tr></thead>
+        <tbody>{(d.data ?? []).map((x) => <tr key={x.device_id}><td>{users.data?.find((u) => u.id === x.user_id)?.full_name ?? '—'}<div className="small muted">{x.device_id.slice(0, 8)}</div></td><td>{fmtDateTime(x.last_sync_at)}</td><td className="num">{x.pending_count}</td><td className="num">{x.failed_count}</td><td>{x.app_version}</td></tr>)}</tbody></table>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------
+export function AuditPage() {
+  const { api } = useApp();
+  const log = useAsync(() => api.listAudit(500), [api]);
+  const users = useAsync(() => api.listProfiles(), [api]);
+  const [onlyCorr, setOnlyCorr] = useState(true);
+  const rows = (log.data ?? []).filter((a) => !onlyCorr || a.action === 'CORRECTION');
+  const show = (o: any) => (o ? Object.entries(o).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join('; ') : '');
+  return (
+    <>
+      <h1>Audit trail</h1>
+      <div className="tabs"><button className={onlyCorr ? 'on' : ''} onClick={() => setOnlyCorr(true)}>Corrections</button><button className={!onlyCorr ? 'on' : ''} onClick={() => setOnlyCorr(false)}>All changes</button></div>
+      <div className="card"><div className="table-wrap"><table className="data">
+        <thead><tr><th>When</th><th>Who</th><th>Record</th><th>Original value</th><th>New value</th><th>Reason</th></tr></thead>
+        <tbody>{rows.map((a) => <tr key={a.id}><td className="nowrap">{fmtDateTime(a.changed_at)}</td><td>{users.data?.find((u) => u.id === a.changed_by)?.full_name ?? (a.changed_by ? a.changed_by.slice(0, 8) : 'system')}</td>
+          <td className="small">{a.table_name}<br />{a.action}</td><td className="small">{a.action === 'INSERT' ? '' : show(a.old_values)}</td><td className="small">{a.action === 'INSERT' ? 'created' : show(a.new_values)}</td><td className="small">{a.reason}</td></tr>)}</tbody>
+      </table></div>{rows.length === 0 && <div className="muted">No entries.</div>}</div>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------
+export function WaterSourcesPage() {
+  const { api, config, profile } = useApp();
+  const supply = config.meters.filter((m) => m.kind !== 'orchard_irrigation');
+  const readings = useAsync(() => api.listMeterReadings(), [api]);
+  const [f, setF] = useState({ meter: supply[0]?.id ?? '', reading: '', hours: '', comments: '' });
+  const [err, setErr] = useState<string | null>(null);
+  return (
+    <>
+      <h1>Water sources</h1>
+      <div className="notice">Water pumped from the river or boreholes into storage is <b>not</b> water applied to the trees. These meters are kept completely separate from the orchard irrigation meter, ready for a full farm water balance.</div>
+      {supply.length === 0 ? <div className="card">No supply meters yet. Add river, borehole or dam-transfer meters under <b>Farm settings → Water meters</b>.</div> : (
+        <div className="card"><h3>Record a supply meter reading</h3>
+          <div className="row"><select value={f.meter} onChange={(e) => setF({ ...f, meter: e.target.value })} style={{ width: 220 }}>{supply.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select>
+            <input placeholder="Reading m³" value={f.reading} onChange={(e) => setF({ ...f, reading: e.target.value })} style={{ width: 130 }} />
+            <input placeholder="Pump hours meter" value={f.hours} onChange={(e) => setF({ ...f, hours: e.target.value })} style={{ width: 150 }} />
+            <input placeholder="Comment" value={f.comments} onChange={(e) => setF({ ...f, comments: e.target.value })} style={{ flex: 1, minWidth: 140 }} />
+            <button className="btn" disabled={profile.role === 'viewer'} onClick={async () => { setErr(null); try { await api.addMeterReading({ id: uuid(), meter_id: f.meter, read_at: new Date().toISOString(), reading: Number(f.reading), pump_hours: f.hours ? Number(f.hours) : null, comments: f.comments || null }); setF({ ...f, reading: '', hours: '', comments: '' }); readings.reload(); } catch (e: any) { setErr(e.message); } }}>Save</button></div>
+          {err && <div className="error">{err}</div>}</div>
+      )}
+      {supply.map((m) => { const rs = (readings.data ?? []).filter((r) => r.meter_id === m.id).sort((a, b) => b.read_at.localeCompare(a.read_at)); return (
+        <div key={m.id} className="card"><h3>{m.name}</h3><div className="small muted mb">{KIND_LABEL[m.kind]}</div>
+          <table className="data"><thead><tr><th>Read at</th><th className="num">Reading m³</th><th className="num">Since previous m³</th><th className="num">Pump hours</th><th>Comment</th></tr></thead>
+            <tbody>{rs.map((r, i) => <tr key={r.id}><td>{fmtDateTime(r.read_at)}</td><td className="num">{fmtNum(r.reading, 1)}</td><td className="num">{rs[i + 1] ? fmtNum(r.reading - rs[i + 1].reading, 1) : '—'}</td><td className="num">{r.pump_hours ?? ''}</td><td className="small">{r.comments}</td></tr>)}</tbody></table></div>
+      ); })}
+      <div className="card small muted">Prepared for Phase 3 in the database: dam levels, abstraction limits, harvests per block, A4 vs 816 production, nut quality, fertiliser and foliar sprays, soil moisture and electricity costs.</div>
+    </>
+  );
+}

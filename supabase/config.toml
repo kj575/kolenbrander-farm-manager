@@ -1,0 +1,10 @@
+# Supabase CLI project configuration (used by `supabase link` / `supabase db push`).
+project_id = "kolenbrander-farm-management"
+
+[auth]
+site_url = "http://localhost:5173"
+# Users are created by management in the app (Users screen). Public sign-up is off.
+enable_signup = false
+
+[functions.daily-alerts]
+verify_jwt = false   # protected by the CRON_SECRET header instead

@@ -1,0 +1,38 @@
+# Nightly encrypted backup of the whole database, kept for 90 days as a
+# GitHub Actions artifact. This is IN ADDITION to Supabase's own backups.
+# Required repository secrets:
+#   SUPABASE_DB_URL    – Supabase → Project Settings → Database → Connection string (URI, session pooler)
+#   BACKUP_PASSPHRASE  – a long passphrase; store a copy in your password manager.
+# Restore instructions: docs/BACKUP_AND_RESTORE.md
+name: Nightly database backup
+on:
+  schedule:
+    - cron: '17 0 * * *'   # 02:17 South African time
+  workflow_dispatch:
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install PostgreSQL 17 client
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-17
+      - name: Dump and encrypt
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          test -n "$SUPABASE_DB_URL" && test -n "$BACKUP_PASSPHRASE"
+          STAMP=$(TZ=Africa/Johannesburg date +%Y-%m-%d)
+          /usr/lib/postgresql/17/bin/pg_dump "$SUPABASE_DB_URL" --format=custom --no-owner --no-privileges \
+            --schema=public --schema=auth --schema=storage -f kolenbrander-$STAMP.dump
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$BACKUP_PASSPHRASE" --symmetric --cipher-algo AES256 kolenbrander-$STAMP.dump
+          rm kolenbrander-$STAMP.dump
+          ls -lh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kolenbrander-db-backup
+          path: '*.dump.gpg'
+          retention-days: 90
