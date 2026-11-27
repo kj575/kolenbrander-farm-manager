@@ -2,7 +2,7 @@
 // The suggestion is only shown to management for comparison — it is never
 // saved as a reading automatically.
 import Anthropic from 'npm:@anthropic-ai/sdk';
-import { adminClient, caller, cors, json } from '../_shared/auth.ts';
+import { adminClient, caller, cors, farmRole, json } from '../_shared/auth.ts';
 
 const schema = {
   type: 'object',
@@ -20,9 +20,12 @@ const schema = {
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   const me = await caller(req);
-  if (!me || me.role !== 'admin') return json({ error: 'Only management can use photo reading' }, 403);
-  if (!Deno.env.get('ANTHROPIC_API_KEY')) return json({ reading: null, confidence: 'none', notes: 'ANTHROPIC_API_KEY is not configured for this project.' });
   const { path } = await req.json();
+  const farmId = String(path ?? '').split('/')[0];
+  // Water-meter photos only — attendance and HR photos are never sent to an AI service (POPIA).
+  if (/\/(attendance|employees|hr-private)\//.test(String(path))) return json({ error: 'Only meter photographs can be read' }, 400);
+  if (!me || !['owner', 'manager'].includes((await farmRole(me.id, farmId)) ?? '')) return json({ error: 'Only farm management can use photo reading' }, 403);
+  if (!Deno.env.get('ANTHROPIC_API_KEY')) return json({ reading: null, confidence: 'none', notes: 'ANTHROPIC_API_KEY is not configured for this project.' });
   const { data: file, error } = await adminClient().storage.from('farm-photos').download(path);
   if (error || !file) return json({ error: 'Photo not found' }, 404);
   const bytes = new Uint8Array(await file.arrayBuffer());

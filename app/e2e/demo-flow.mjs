@@ -7,19 +7,56 @@ const out = process.argv[2] ?? '.';
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const ok = (c, m) => { if (!c) { throw new Error('FAILED: ' + m); } console.log('✓ ' + m); };
 
-const browser = await chromium.launch();
-const ctx = await browser.newContext({ ...devices['iPhone 13'], serviceWorkers: 'allow' });
+const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
+const ctx = await browser.newContext({ ...devices['iPhone 13'], serviceWorkers: 'allow', permissions: ['camera'] });
 const page = await ctx.newPage();
 page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
 page.on('dialog', (d) => d.accept());
 
 await page.goto(BASE);
+ok(await page.isVisible('text=FARM MANAGER 360') && await page.isVisible('text=Complete Control. From Soil to Harvest.'), 'FM360 branding and slogan on the login screen');
+await page.screenshot({ path: `${out}/fm360-login.png` });
 await page.fill('input[type=email]', 'levy@demo');
 await page.fill('input[type=password]', 'demo1234');
 await page.click('button:has-text("Sign in")');
 await page.waitForSelector('text=START IRRIGATION');
 ok(true, 'Levy signed in and sees START IRRIGATION');
 await page.screenshot({ path: `${out}/levy-home.png` });
+
+// ---- Time & attendance (live camera) ----
+await page.click('text=DAILY ATTENDANCE');
+await page.waitForSelector('text=Daily Attendance');
+ok(await page.isVisible('.kpi-row >> text=Employees'), 'attendance KPI row shown');
+await page.click('button:has-text("CLOCK IN")');
+await page.waitForSelector('text=TAKE PHOTO');
+ok(await page.isVisible('h1:has-text("Levy Supervisor")'), 'continuous clock-in starts with the first scheduled employee');
+await page.waitForFunction(() => { const v = document.querySelector('.camera video'); return v && v.videoWidth > 0; }, null, { timeout: 15000 });
+await page.click('text=TAKE PHOTO'); await page.click('text=✓ SAVE');
+await page.waitForSelector('h1:has-text("Employee 02")');
+ok(true, 'after saving, the next employee is shown automatically (continuous mode)');
+await page.screenshot({ path: `${out}/levy-clock-in-camera.png` });
+await page.waitForFunction(() => { const v = document.querySelector('.camera video'); return v && v.videoWidth > 0; }, null, { timeout: 15000 });
+await page.click('text=TAKE PHOTO'); await page.click('text=✓ SAVE');
+await page.waitForSelector('h1:has-text("Employee 03")');
+await page.click('button:has-text("Done")');
+await page.waitForSelector('text=Daily Attendance');
+ok((await page.locator('.emp-row.in').count()) === 2, 'two employees clocked in with photos');
+// record an absence for Employee 04
+await page.click('.emp-row:has-text("Employee 04")');
+await page.click('text=Absent / leave / late / early');
+await page.click('.modal >> button.choice:has-text("Sick leave")');
+await page.click('.modal >> text=SAVE');
+await page.waitForSelector('text=Sick leave recorded');
+await page.waitForSelector('.emp-row:has-text("Employee 04") >> text=awaiting approval', { timeout: 8000 }); ok(true, 'absence recorded, pending management approval');
+await page.screenshot({ path: `${out}/levy-attendance.png`, fullPage: true });
+// daily tasks
+await page.click('text=← Home');
+await page.click('text=Daily tasks');
+await page.click('button.choice:has-text("Irrigation")');
+await page.click('text=SAVE TASK');
+await page.waitForSelector('text=allocated to Irrigation');
+ok(true, 'present employees allocated to a task');
+await page.click('text=← Home');
 
 await page.click('text=START IRRIGATION');
 await page.waitForSelector('text=Last closing reading');
@@ -88,7 +125,7 @@ await d.waitForSelector('text=Total irrigation water');
 await d.fill('input[type=date]', '2026-11-19');
 await d.waitForSelector('text=89,000 L');
 await d.screenshot({ path: `${out}/admin-dashboard-desktop.png`, fullPage: true });
-for (const [path, marker, name] of [['/admin/records', 'Irrigation history', 'history'], ['/admin/import', 'Review list', 'import'], ['/admin/reports', 'WhatsApp daily summary', 'reports'], ['/admin/instructions', 'Irrigation instructions', 'instructions'], ['/admin/settings', 'Blocks', 'settings'], ['/admin/rainfall', 'Rainfall register', 'rainfall'], ['/admin/audit', 'Audit trail', 'audit'], ['/admin/users', 'Add user', 'users'], ['/admin/water', 'Water sources', 'water'], ['/admin/problems', 'problems', 'problems']]) {
+for (const [path, marker, name] of [['/admin/records', 'Irrigation history', 'history'], ['/admin/import', 'Review list', 'import'], ['/admin/reports', 'WhatsApp daily summary', 'reports'], ['/admin/instructions', 'Irrigation instructions', 'instructions'], ['/admin/settings', 'Blocks', 'settings'], ['/admin/rainfall', 'Rainfall register', 'rainfall'], ['/admin/audit', 'Audit trail', 'audit'], ['/admin/users', 'Add a person', 'users'], ['/admin/water', 'Water sources', 'water'], ['/admin/problems', 'problems', 'problems']]) {
   await d.goto(BASE + path);
   await d.waitForSelector(`text=${marker}`);
   ok(true, `page ${path} renders`);
@@ -107,6 +144,47 @@ await undated.locator('button:has-text("Approve & import")').click();
 await d.waitForTimeout(300); ok(await undated.locator('.error', { hasText: 'Date must be confirmed' }).isVisible(), 'record without a date cannot be imported');
 await d.goto(BASE + '/admin/records');
 await d.waitForSelector('text=Irrigation history');
-ok(await d.isVisible('text=130,000'), '6 Nov imported: 130,000 L visible in history');
+await d.waitForSelector('text=130,000', { timeout: 10000 }); ok(true, '6 Nov imported: 130,000 L visible in history');
+
+// ---- People & payroll (management) ----
+await d.goto(BASE + '/admin/people');
+await d.waitForSelector('text=Active employees', { timeout: 15000 });
+ok(await d.isVisible('text=Active employees'), 'HR dashboard renders');
+await d.screenshot({ path: `${out}/admin-people.png`, fullPage: true });
+await d.goto(BASE + '/admin/employees');
+await d.waitForSelector('text=Register employee');
+ok((await d.locator('table.data tbody tr').count()) === 8, 'employee register lists 8 employees');
+await d.goto(BASE + '/admin/payroll');
+await d.waitForSelector('text=Generate payroll');
+await d.fill('input[type=date] >> nth=0', '2026-11-23');
+await d.fill('input[type=date] >> nth=1', '2026-11-29');
+await d.click('button:has-text("GENERATE PAYROLL")');
+await d.waitForSelector('text=Save as draft payroll');
+ok((await d.locator('tr:has-text("Employee 03") >> text=R 1,152.00').count()) >= 1, 'casual worker: 4 days × 9 h × R32 = R1,152.00 gross');
+ok(await d.isVisible('tr:has-text("Employee 03") >> text=R 11.52'), 'UIF 1% = R11.52');
+await d.screenshot({ path: `${out}/admin-payroll-review.png`, fullPage: true });
+await d.click('text=Save as draft payroll');
+await d.waitForSelector('text=Recalculate from latest attendance');
+await d.click('text=Attendance verified → submit for approval');
+d.on('dialog', (dl) => dl.accept());
+await d.waitForSelector('text=APPROVE PAYROLL');
+await d.click('text=APPROVE PAYROLL');
+await d.waitForSelector('text=Download bank payments');
+ok(true, 'payroll approved (locked)');
+const dl1 = d.waitForEvent('download'); await d.click('text=Bank import (CSV)'); ok((await dl1).suggestedFilename().startsWith('bank-payments-'), 'bank payment file downloaded (not released)');
+await d.fill('input[placeholder="Bank payment reference"]', 'FNB 2026-11-27');
+await d.click('text=Confirm payment made');
+await d.waitForSelector('text=Finalise & lock');
+await d.click('text=Finalise & lock');
+await d.waitForSelector('text=This payroll is locked');
+const dl2 = d.waitForEvent('download'); await d.click('text=All payslips (PDF)'); ok((await dl2).suggestedFilename().startsWith('payslips-'), 'payslips PDF generated');
+await d.screenshot({ path: `${out}/admin-payroll-final.png`, fullPage: true });
+// (demo data is per browser: approve Levy's sick-leave record in the phone browser, where the owner is now signed in)
+await page.goto(BASE + '/admin/attendance');
+await page.waitForSelector('text=Awaiting management approval');
+await page.click('button:has-text("Approve") >> nth=0');
+await page.waitForSelector('text=Awaiting management approval', { state: 'detached', timeout: 8000 });
+ok(true, 'management approves the sick-leave record captured by Levy');
+await d.goto(BASE + '/admin/labour'); await d.waitForSelector('text=By activity'); ok(true, 'labour cost page renders');
 await browser.close();
 console.log('ALL E2E CHECKS PASSED');

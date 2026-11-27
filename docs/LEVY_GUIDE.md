@@ -1,6 +1,8 @@
-# Irrigation app — how to use it
+# FM360 — how to use it (Levy)
 
-**Open the app** with the green Kolenbrander icon on your phone.
+*Farm Manager 360 · Complete Control. From Soil to Harvest.*
+
+**Open the app** with the FM360 icon on your phone.
 You do **not** need signal to use it. When there is no signal, the app keeps
 everything safely on the phone and sends it by itself later.
 
@@ -8,6 +10,30 @@ At the top right you see:
 - **✓ Synced** — everything has been sent.
 - **Offline · 2 waiting** — no signal; 2 records will be sent later. That is OK.
 - **Red: not accepted** — show the phone to the boss.
+
+---
+
+## Every morning — clock everyone in
+
+1. Press the blue **DAILY ATTENDANCE** button.
+2. Press green **CLOCK IN — one after another**.
+3. The app shows the first worker's name and their registered photo in the corner.
+   Point the camera at the worker, press **TAKE PHOTO**, check it, press **✓ SAVE**.
+4. The next worker appears automatically. Repeat until everyone is done, then press **Done**.
+   (Press **Skip** if someone is not there yet.)
+5. If someone is not at work, tap their name → **Absent / leave / late / early** →
+   choose the reason (sick, leave, absent …) → **SAVE**. Take a photo of a doctor's note if there is one.
+
+## During the day — tasks
+Press **Daily tasks**, choose the work (irrigation, weeding, harvesting …), the block if needed,
+tick the workers, and press **SAVE TASK**.
+
+## End of the day — clock everyone out
+1. **DAILY ATTENDANCE** → red **CLOCK OUT — one after another**.
+2. Check the lunch break minutes, take the photo, **✓ SAVE**, next worker …
+
+If you forgot to clock someone in or out, tap their name → **Request a correction**, give the real
+times and the reason. The boss must approve it. You cannot change or delete attendance yourself.
 
 ---
 
@@ -62,6 +88,9 @@ Shows what you sent in the last 30 days and anything still waiting to be sent.
 
 **You cannot delete or change a record after it is sent.** If you made a
 mistake, tell the boss — management can correct it.
+
+The photos are only proof of attendance. They are not used for face recognition and are
+deleted after the farm's retention period.
 
 Meter tips: the big black numbers are cubic metres (m³). The small red dials
 are parts of a cubic metre — you can ignore them or type them after a dot,

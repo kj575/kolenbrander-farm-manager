@@ -15,8 +15,10 @@ export type MeterKind = 'orchard_irrigation' | 'river_abstraction' | 'borehole' 
 export interface Profile { id: string; full_name: string; role: Role; active: boolean; phone?: string | null; email?: string }
 
 export interface Farm {
-  id: 1; name: string; location: string | null; crop: string | null; year_planted: number | null;
-  tree_spacing: string | null; irrigation_system: string | null; timezone: string;
+  id: string; name: string; location: string | null; timezone: string;
+  // from the farm's main orchard (editable in Farm settings)
+  orchard_id?: string | null; crop: string | null; year_planted: number | null; tree_spacing: string | null; irrigation_system: string | null;
+  employer_name?: string | null; employer_address?: string | null; paye_reference?: string | null; uif_reference?: string | null; sdl_reference?: string | null;
 }
 export interface Variety { id: number; code: string; name: string }
 export interface Block {
@@ -109,3 +111,48 @@ export interface DeviceStatus {
   device_id: string; user_id: string | null; pending_count: number; failed_count: number;
   oldest_pending_at: string | null; last_sync_at: string; app_version?: string | null;
 }
+
+// ---------------------------------------------------------------------
+// FM360 platform & HR / payroll
+// ---------------------------------------------------------------------
+export type FarmRole = 'owner' | 'manager' | 'supervisor' | 'viewer';
+export interface FarmSummary { id: string; name: string; location: string | null; organisation_id: string; timezone: string;
+  employer_name?: string | null; employer_address?: string | null; paye_reference?: string | null; uif_reference?: string | null; sdl_reference?: string | null }
+export interface Membership { farm: FarmSummary; role: FarmRole; can_view_pay: boolean }
+export interface Member { farm_id: string; user_id: string; role: FarmRole; can_view_pay: boolean; active: boolean; full_name?: string; email?: string }
+
+export type EmploymentClass = 'permanent' | 'casual' | 'seasonal' | 'fixed_term' | 'contractor';
+export interface Employee {
+  id: string; farm_id?: string; employee_no: string; first_name: string; surname: string; known_as?: string | null; photo_path?: string | null;
+  job_title?: string | null; classification: EmploymentClass; status: 'active' | 'suspended' | 'terminated'; start_date: string; end_date?: string | null;
+  contact_phone?: string | null; emergency_contact_name?: string | null; emergency_contact_phone?: string | null; scheduled_days: number[];
+  ordinarily_works_sunday: boolean; normal_hours_per_day: number; unpaid_break_minutes: number; user_id?: string | null;
+}
+export interface EmployeeConfidential {
+  employee_id: string; id_number?: string | null; passport_number?: string | null; date_of_birth?: string | null; tax_number?: string | null; uif_number?: string | null;
+  bank_name?: string | null; bank_account_holder?: string | null; bank_account_number?: string | null; bank_branch_code?: string | null; bank_account_type?: string | null;
+  contract_path?: string | null; id_document_path?: string | null; notes?: string | null;
+}
+export interface EmployeeTerms {
+  id?: string; employee_id: string; effective_from: string; pay_basis: 'hourly' | 'daily' | 'monthly'; pay_frequency: 'daily' | 'weekly' | 'fortnightly' | 'monthly';
+  hourly_rate: number | null; daily_rate: number | null; monthly_salary: number | null; ordinary_hours_per_week: number; annual_leave_days: number;
+  uif_applicable: boolean; paye_applicable: boolean; exemption_reason?: string | null; notes?: string | null;
+}
+export interface AttendanceSession {
+  id: string; employee_id: string; work_date: string; clock_in_at: string; clock_in_received_at?: string; clock_in_photo_path: string | null; clock_in_by?: string | null;
+  clock_out_at: string | null; clock_out_received_at?: string | null; clock_out_photo_path: string | null; clock_out_by?: string | null;
+  unpaid_break_minutes: number; paid_break_minutes: number; comments: string | null; status: 'open' | 'closed' | 'void'; source?: string; flags: string[];
+}
+export type ExceptionType = 'absent' | 'sick_leave' | 'annual_leave' | 'family_responsibility' | 'unpaid_leave' | 'late_arrival' | 'early_departure' | 'public_holiday' | 'day_off' | 'no_work_available' | 'other_approved';
+export interface AttendanceException { id: string; employee_id: string; work_date: string; type: ExceptionType; minutes: number | null; note: string | null; document_path: string | null; status: 'pending' | 'approved' | 'rejected'; recorded_by?: string | null }
+export interface AttendanceCorrection { id: string; session_id: string | null; employee_id: string; requested_changes: Record<string, unknown>; reason: string; requested_by?: string | null; requested_at: string; status: 'pending' | 'approved' | 'rejected'; decision_note?: string | null }
+export interface Activity { id: number; code: string; name: string; active: boolean }
+export interface TaskAllocation { id: string; employee_id: string; work_date: string; activity_id: number; block_code: string | null; hours: number | null; notes: string | null; void?: boolean }
+export interface LeaveRequest { id: string; employee_id: string; leave_type: 'annual' | 'sick' | 'family_responsibility' | 'unpaid' | 'maternity' | 'parental' | 'other'; start_date: string; end_date: string; days: number; reason: string | null; document_path: string | null; status: 'pending' | 'approved' | 'rejected' }
+export interface LeaveAdjustment { id?: string; employee_id: string; leave_type: string; days: number; as_of: string; reason: string }
+export interface PayrollItem { id: string; employee_id: string; kind: 'bonus' | 'allowance' | 'reimbursement' | 'deduction' | 'advance' | 'advance_recovery' | 'adjustment'; description: string; amount: number; taxable: boolean; item_date: string; recurring: boolean; recurring_until?: string | null; consent_reference?: string | null; applied_run_id?: string | null }
+export interface StatutoryRule { id?: number; key: string; effective_from: string; value: any; source?: string | null; verified: boolean; notes?: string | null }
+export type PayrollStatus = 'draft' | 'awaiting_verification' | 'awaiting_approval' | 'approved' | 'paid' | 'finalised';
+export interface PayrollRun { id: string; name: string; frequency: 'daily' | 'weekly' | 'fortnightly' | 'monthly'; period_start: string; period_end: string; employee_filter: string; status: PayrollStatus; totals: Record<string, number>; issues_count: number; engine_version: string; created_at?: string; approved_at?: string | null; paid_at?: string | null; payment_reference?: string | null; finalised_at?: string | null; notes?: string | null }
+export interface PayrollLineRow { id?: string; run_id: string; employee_id: string; inputs: any; result: any; gross: number; total_deductions: number; net: number; employer_cost: number; issues: string[]; bank_reference?: string | null }
+export interface BankDetails { employee_id: string; bank_name: string | null; bank_account_holder: string | null; bank_account_number: string | null; bank_branch_code: string | null; bank_account_type: string | null; tax_number: string | null; uif_number: string | null; id_number: string | null; date_of_birth: string | null }

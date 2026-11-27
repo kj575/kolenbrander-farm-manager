@@ -1,113 +1,76 @@
-# KOLENBRANDER FARM MANAGEMENT — Irrigation Management
+# FM360 — Farm Manager 360
 
-Irrigation management app for **Farm Kolenbrander** (macadamias, Mbombela).
-It replaces the daily WhatsApp reporting: Levy captures meter readings, photos,
-block minutes, rainfall and problems on his phone (works offline), and
-management watches a dashboard with litres per tree, targets, rainfall, alerts
-and the full multi-year history.
+**Complete Control. From Soil to Harvest.**
 
-- **Levy's guide:** [`docs/LEVY_GUIDE.md`](docs/LEVY_GUIDE.md)
-- **Deployment + costs:** [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
-- **Backups & restore:** [`docs/BACKUP_AND_RESTORE.md`](docs/BACKUP_AND_RESTORE.md)
+FM360 is one platform to manage the entire farming operation, from daily employee instructions to
+production and profitability. **Farm Kolenbrander** (macadamias, Mbombela) is the first registered
+farm. The platform is multi-farm, multi-owner and multi-crop from the start, with strict separation
+of each customer's data.
+
+| Module | Status |
+|---|---|
+| Irrigation management: meter readings, photos, litres per tree, targets, rainfall, instructions, problems, history, WhatsApp import | Phase 1 ✔ |
+| Time & attendance: live-photo clock-in/out by the supervisor, absences, corrections, task allocation | Phase 1 ✔ |
+| HR & payroll: employee register, leave, Generate Payroll → Approve → bank file → payslips, labour cost | Phase 1 ✔ |
+| AI assistant: attendance, wages, overtime and labour-cost questions using verified records | Phase 1 ✔ |
+| Water sources, dams, programmes, inventory, equipment, harvests, finance | Database prepared |
+
+## Documents
+- [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md): set-up step by step, and **costs**
+- [`docs/LEVY_GUIDE.md`](docs/LEVY_GUIDE.md): simple guide for the supervisor (print it)
+- [`docs/PAYROLL_AND_POPIA.md`](docs/PAYROLL_AND_POPIA.md): how pay is calculated, limitations, POPIA
+- [`docs/BACKUP_AND_RESTORE.md`](docs/BACKUP_AND_RESTORE.md): backups and restoring
 
 ## Architecture
-
 ```
- Levy's phone (PWA, offline)          Management (iPhone / tablet / PC)
- ┌───────────────────────────┐        ┌───────────────────────────┐
- │ React app                 │        │ same app, admin screens   │
- │ IndexedDB outbox + photos │        └─────────────┬─────────────┘
- └─────────────┬─────────────┘                      │ HTTPS
-               │ HTTPS (sync when signal returns)   │
-        ┌──────▼────────────────────────────────────▼──────┐
-        │ Supabase: PostgreSQL + row-level security,       │
-        │ Auth (individual logins), Storage (private       │
-        │ photos), Edge Functions (users, photo AI, email) │
-        └──────────────────────────────────────────────────┘
+ Supervisor's phone (PWA, offline)         Management (phone / tablet / PC)
+ IndexedDB outbox · live camera            dashboards · payroll · assistant
+                │  HTTPS, syncs when signal returns   │
+        ┌───────▼─────────────────────────────────────▼───────┐
+        │ Supabase: PostgreSQL + row-level security per farm,  │
+        │ Auth, private photo storage, Edge Functions          │
+        │ (team invites, AI assistant relay, meter OCR,        │
+        │  alert e-mails, POPIA photo purge)                   │
+        └──────────────────────────────────────────────────────┘
 ```
+- **Tenancy:** every row carries `farm_id`. Composite foreign keys `(farm_id, id)` make
+  cross-farm references impossible. Users have a role per farm (owner, manager, supervisor, viewer),
+  and confidential **pay access** is granted separately. Organisations and subscription plans are in
+  place for future commercialisation.
+- **History never changes:** irrigation targets, block sizes, pay rates and statutory rules
+  (minimum wage, UIF, PAYE tables, BCEA rules) all have effective dates and are snapshotted onto records.
+- **Nothing is deleted:** database triggers block deletes. Corrections need a reason, and for
+  attendance also management approval. Every change is in the audit log.
+- **Deterministic money:** payroll comes from `app/src/lib/payroll.ts` (unit-tested). The AI
+  assistant calls tools that run this engine in the browser under the user's own permissions; it
+  never does arithmetic.
 
 | Folder | Contents |
 |---|---|
-| `app/` | Progressive Web App (React + TypeScript + Vite). Installable on Android/iPhone home screens, offline-capable. |
-| `app/src/lib/calc.ts` | **All irrigation calculations** (single source of truth, unit-tested). |
-| `app/src/lib/whatsapp.ts` | WhatsApp export parser + extraction of readings, minutes, blocks, rain, problems, instructions. |
-| `app/src/offline/outbox.ts` | Offline queue: every capture is stored on the phone first, sent in order, never duplicated. |
-| `app/src/operator/` | Levy's screens (START / STOP / summary / no irrigation / rain / problem / history). |
-| `app/src/admin/` | Dashboard, history & corrections, instructions, rainfall, problems, reports, import, settings, users, audit. |
-| `supabase/migrations/` | Database schema, security rules, server functions, alerts. |
-| `supabase/seed.sql` | Farm configuration + the provisional historical readings (as *pending* import records). |
-| `supabase/functions/` | `admin-users`, `read-meter` (Claude vision), `daily-alerts` (email). |
-| `supabase/tests/` | Database behaviour tests (run on plain PostgreSQL). |
-| `.github/workflows/` | CI (all tests + build) and the nightly encrypted backup. |
-
-## Calculations
-
-| Figure | Formula |
-|---|---|
-| Water m³ | closing − opening (per session; closing < opening is rejected) |
-| Litres | m³ × 1,000 |
-| Litres per tree | litres ÷ trees in the blocks actually completed (each block once per day) |
-| Litres per hectare | litres ÷ hectares of completed blocks |
-| Depth (mm) | litres ÷ (hectares × 10,000) |
-| Daily target | trees irrigated × target L/tree applicable **on that date** |
-| % of target | litres ÷ target × 100 |
-| System operating time | measured START→STOP time minus interruptions; if unavailable, Σ block minutes ÷ blocks running simultaneously (12 × 30 min ÷ 2 = 3 h, **not** 30 min) |
-| Flow (L/h) | litres ÷ operating hours |
-| Water per block | **estimate only** (single main meter): litres × (trees × minutes) share — always labelled as estimated |
-
-Multiple sessions on a day are separate meter intervals and are added together,
-so nothing is double counted; any gap between one session's closing and the
-next opening is reported as *unaccounted water* and never allocated to a date.
-Targets and block sizes are **effective-dated** and also snapshotted onto each
-record, so changing today's target or tree count never changes historical
-performance. Days without a report appear as **missing**, never as zero.
-
-Reference test (19 Nov 2026, 20,730 → 20,819 m³, 12 blocks, 3,120 trees, 30 min):
-89 m³ · 89,000 L · 28.53 L/tree · 8,900 L/ha · 0.89 mm · target 124,800 L · 71.31 % — verified in the
-unit tests, the database tests and the browser test.
-
-## Security & data integrity
-
-- Individual logins; roles **admin**, **operator** (Levy), **viewer**.
-- Row-level security on every table, enforced by PostgreSQL — not just hidden buttons.
-- Operators can only *add* records and complete their own in-progress session;
-  they cannot edit completed records, change settings or delete anything.
-- **No deletes at all** (database triggers): records are voided/corrected instead.
-- Every correction requires a reason; the audit log stores original value,
-  corrected value, who and when, and is append-only.
-- New sign-ups are inactive until management activates them; the role is never
-  taken from user input. The service-role key is only used inside Edge Functions.
-- Photos are in a private storage bucket, served via short-lived signed links.
+| `app/src/lib/calc.ts` | irrigation calculations |
+| `app/src/lib/payroll.ts`, `leave.ts`, `payrollData.ts` | payroll engine, BCEA leave, SA public holidays, labour cost allocation |
+| `app/src/operator/` | supervisor screens: irrigation START/STOP, attendance, tasks, rain, problems |
+| `app/src/admin/` | dashboards, irrigation history, people, attendance, leave, payroll, labour cost, assistant, settings |
+| `app/src/offline/outbox.ts` | offline queue (records tagged with their farm, never duplicated) |
+| `supabase/migrations/` | platform + irrigation · security, RPCs & alerts · HR, attendance & payroll |
+| `supabase/seed.sql` | crops, SA statutory rules, public holidays, Farm Kolenbrander |
+| `supabase/functions/` | `admin-users`, `assistant`, `read-meter`, `daily-alerts`, `purge-photos` |
 
 ## Running locally
-
 ```bash
-cd app
-npm install
-npm run dev            # demo mode (no Supabase needed) → http://localhost:5173
-                       # demo logins: owner@demo / levy@demo, password demo1234
-cp .env.example .env.local   # add your Supabase URL + anon key to use the real database
+cd app && npm install && npm run dev     # demo mode, no database needed → http://localhost:5173
+# demo logins: owner@demo (management) / levy@demo (supervisor), password demo1234
+cp .env.example .env.local               # add Supabase URL + anon key for the real database
 ```
 
 ## Tests
-
 ```bash
-cd app && npm test                                  # 36 unit tests: calculations, parser, offline sync
-PGHOST=... PGUSER=postgres ./supabase/tests/run.sh  # database: schema, permissions, imports, history
-cd app && npm run build && npx vite preview --port 4173 &
-node e2e/demo-flow.mjs                              # 31 browser checks of the full Levy → dashboard flow
+cd app && npm test                                   # 61 unit tests: irrigation, payroll, leave, WhatsApp parser, offline sync
+PGHOST=... PGUSER=postgres ./supabase/tests/run.sh   # database: farm isolation, permissions, attendance, payroll workflow
+cd app && npm run build && npx vite preview --port 4173 & node e2e/demo-flow.mjs   # 46 browser checks
 ```
-
-Covered: the 19 Nov reference example, offline capture and re-sync, lost-response
-re-sends (no duplicates), closing < opening, opening below previous closing,
-multiple daily sessions, historical target and block-size changes, missing days,
-meter replacement, duplicate/conflicting/undated imports, corrections with audit,
-and operator/inactive-user permission limits.
-
-## Future modules (database prepared)
-
-Water sources (river, borehole, dam transfers, pump hours, dam levels,
-abstraction limits), harvests per block, A4 vs 816 production, nut quality,
-fertiliser and foliar sprays, soil moisture and electricity costs. Supply meters
-can already be recorded under *Water sources* and are kept separate from water
-applied to the trees.
+The tests cover:
+- **Irrigation:** the 19 Nov irrigation reference figures (89,000 L, 28.53 L/tree, 71.31 %); offline sync and lost-response re-sends.
+- **Payroll:** your weekly wage example (R1,440 + R96 = R1,536); minimum wage and the 4-hour minimum; Sunday and public-holiday rates; UIF ceiling; PAYE from both tax years; deductions above 25 %.
+- **Data protection:** farm-to-farm isolation; the supervisor can't see pay or edit attendance; duplicate clock-in prevention; approval locks and duplicate-payment prevention.
+- **Live camera:** continuous clock-in tested in Chromium.

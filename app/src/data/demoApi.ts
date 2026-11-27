@@ -6,19 +6,26 @@
 import type { Api } from './api';
 import { PermanentError } from './api';
 import type {
-  Block, DailyReport, FarmConfig, ImportCandidate, ImportMessage, Instruction, InstructionAck, Meter, MeterReading,
+  Activity, AttendanceCorrection, AttendanceException, AttendanceSession, Employee, EmployeeConfidential, EmployeeTerms, LeaveAdjustment,
+  LeaveRequest, PayrollItem, PayrollLineRow, PayrollRun, Block, DailyReport, FarmConfig, ImportCandidate, ImportMessage, Instruction, InstructionAck, Meter, MeterReading,
   Problem, Profile, Rainfall, Session, Target, AuditEntry, DeviceStatus,
 } from './types';
 import { blockOn, instructionOn, targetOn } from '../lib/calc';
 import { saDate, uuid } from '../lib/format';
+import { ZA_RULES } from '../lib/statutory';
+import { saPublicHolidays } from '../lib/payroll';
 
 interface DemoDb {
   config: FarmConfig; sessions: Session[]; reports: DailyReport[]; rainfall: Rainfall[]; problems: Problem[];
   instructions: Instruction[]; acks: InstructionAck[]; audit: AuditEntry[]; profiles: (Profile & { email: string; password: string })[];
   candidates: ImportCandidate[]; messages: ImportMessage[]; photos: Record<string, string>; meterReadings: MeterReading[];
   devices: DeviceStatus[]; currentUser: string | null;
+  hr: { employees: Employee[]; confidential: EmployeeConfidential[]; terms: EmployeeTerms[]; attendance: AttendanceSession[]; exceptions: AttendanceException[];
+        corrections: AttendanceCorrection[]; activities: Activity[]; allocations: any[]; leave: LeaveRequest[]; leaveAdj: LeaveAdjustment[]; items: PayrollItem[];
+        runs: PayrollRun[]; lines: PayrollLineRow[] };
 }
-const KEY = 'kfm-demo-db-v1';
+const KEY = 'fm360-demo-db-v2';
+export const DEMO_FARM = '0f360000-0000-4000-8000-00000000f001';
 const ADMIN = 'demo-admin'; const LEVY = 'demo-levy';
 
 function seed(): DemoDb {
@@ -29,7 +36,7 @@ function seed(): DemoDb {
   const meter: Meter = { id: 'demo-meter', name: 'Main orchard irrigation meter', kind: 'orchard_irrigation', unit: 'm3', installed_on: '2017-01-01', removed_on: null, initial_reading: 0, is_primary: true };
   const targets: Target[] = [{ id: uuid(), effective_from: '2017-01-01', litres_per_tree: 40, green_min_pct: 90, green_max_pct: 115, orange_min_pct: 70, red_above_pct: 130, daily_limit_litres: null }];
   const config: FarmConfig = {
-    farm: { id: 1, name: 'Farm Kolenbrander', location: 'Mbombela, Mpumalanga, South Africa', crop: 'Macadamia nuts', year_planted: 2017, tree_spacing: '4 m × 8 m', irrigation_system: 'Micro-sprinklers / misters', timezone: 'Africa/Johannesburg' },
+    farm: { id: DEMO_FARM, name: 'Farm Kolenbrander', location: 'Mbombela, Mpumalanga, South Africa', crop: 'Macadamia nuts', year_planted: 2017, tree_spacing: '4 m × 8 m', irrigation_system: 'Micro-sprinklers / misters', timezone: 'Africa/Johannesburg' },
     varieties: [{ id: 1, code: 'A4', name: 'A4' }, { id: 2, code: '816', name: '816' }],
     blocks, targets, meters: [meter], gauges: [{ id: 1, name: 'Main rain gauge', location: 'Farm yard', active: true }],
     settings: {
@@ -65,7 +72,31 @@ function seed(): DemoDb {
       message_ids: [], photo_paths: [], source_ref: 'Management provisional list (Nov 2026)', status: 'pending', review_note: null,
     })),
     messages: [], photos: {}, meterReadings: [], devices: [], currentUser: null,
+    hr: demoHr(),
   };
+}
+
+function demoHr(): DemoDb['hr'] {
+  const names: [string, string, 'permanent' | 'casual', string | null][] = [
+    ['Levy', 'Supervisor', 'permanent', LEVY], ['Employee', '02', 'permanent', null], ['Employee', '03', 'casual', null], ['Employee', '04', 'casual', null],
+    ['Employee', '05', 'casual', null], ['Employee', '06', 'seasonal' as any, null], ['Employee', '07', 'casual', null], ['Employee', '08', 'casual', null]];
+  const employees: Employee[] = names.map(([f, s, c, u], i) => ({ id: `demo-emp-${i + 1}`, employee_no: `E${String(i + 1).padStart(3, '0')}`, first_name: f, surname: s,
+    job_title: i === 0 ? 'Farm supervisor' : 'General farm worker', classification: c, status: 'active', start_date: i < 2 ? '2020-02-01' : '2026-01-05',
+    scheduled_days: [1, 2, 3, 4, 5], ordinarily_works_sunday: false, normal_hours_per_day: 9, unpaid_break_minutes: 60, user_id: u }));
+  const terms: EmployeeTerms[] = employees.map((e, i) => i === 0
+    ? { employee_id: e.id, effective_from: '2026-03-01', pay_basis: 'monthly', pay_frequency: 'monthly', hourly_rate: null, daily_rate: null, monthly_salary: 9500, ordinary_hours_per_week: 45, annual_leave_days: 15, uif_applicable: true, paye_applicable: true }
+    : i === 1 ? { employee_id: e.id, effective_from: '2026-03-01', pay_basis: 'monthly', pay_frequency: 'monthly', hourly_rate: null, daily_rate: null, monthly_salary: 6500, ordinary_hours_per_week: 45, annual_leave_days: 15, uif_applicable: true, paye_applicable: true }
+    : { employee_id: e.id, effective_from: '2026-03-01', pay_basis: 'hourly', pay_frequency: 'weekly', hourly_rate: 32, daily_rate: null, monthly_salary: null, ordinary_hours_per_week: 45, annual_leave_days: 15, uif_applicable: true, paye_applicable: true });
+  const activities: Activity[] = [['irrigation', 'Irrigation'], ['fertiliser', 'Fertiliser application'], ['foliar_spray', 'Foliar spraying'], ['chemical_spray', 'Chemical spraying'],
+    ['weed_control', 'Weed control'], ['harvesting', 'Harvesting'], ['orchard_maintenance', 'Orchard maintenance'], ['pump_maintenance', 'Pump maintenance'],
+    ['dam_maintenance', 'Dam maintenance'], ['general', 'General farm work']].map(([code, name], i) => ({ id: i + 1, code, name, active: true }));
+  // A demo week of attendance (Mon 23 – Thu 26 Nov 2026) for the casual workers
+  const attendance: AttendanceSession[] = [];
+  for (const e of employees.slice(2)) for (const d of ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26']) {
+    attendance.push({ id: uuid(), employee_id: e.id, work_date: d, clock_in_at: `${d}T06:45:00+02:00`, clock_out_at: `${d}T16:45:00+02:00`, clock_in_photo_path: null,
+      clock_out_photo_path: null, unpaid_break_minutes: 60, paid_break_minutes: 0, comments: 'DEMO', status: 'closed', flags: ['missing_photo'] });
+  }
+  return { employees, confidential: [], terms, attendance, exceptions: [], corrections: [], activities, allocations: [], leave: [], leaveAdj: [], items: [], runs: [], lines: [] };
 }
 
 export function createDemoApi(): Api {
@@ -222,7 +253,7 @@ export function createDemoApi(): Api {
     async listAudit() { return delay(db.audit); },
     async listProfiles() { return delay(db.profiles.map(({ password: _p, ...r }) => r)); },
     async updateProfile(id, changes) { requireAdmin(); Object.assign(db.profiles.find((x) => x.id === id)!, changes); save(); },
-    async createUser(email, password, full_name, role) { requireAdmin(); db.profiles.push({ id: uuid(), email, password, full_name, role, active: true }); save(); },
+    async createUser(email, password, full_name, role) { requireAdmin(); db.profiles.push({ id: uuid(), email, password, full_name, role: role === 'supervisor' ? 'operator' : role === 'viewer' ? 'viewer' : 'admin', active: true }); save(); },
     async deviceStatuses() { return delay(db.devices); },
     async heartbeat(s) { const ex = db.devices.find((d) => d.device_id === s.device_id); const row = { ...s, user_id: db.currentUser, last_sync_at: new Date().toISOString() }; if (ex) Object.assign(ex, row); else db.devices.push(row); save(); },
 
@@ -273,6 +304,109 @@ export function createDemoApi(): Api {
         instruction_acks: db.acks, audit_log: db.audit, import_candidates: db.candidates, meter_readings: db.meterReadings,
       });
     },
+
+    // ---------------- farms (demo has one farm) ----------------
+    async myFarms() { return me() ? [{ farm: { id: DEMO_FARM, name: db.config.farm.name, location: db.config.farm.location, organisation_id: 'demo', timezone: 'Africa/Johannesburg', employer_name: 'Farm Kolenbrander' } as any, role: (isAdmin() ? 'owner' : 'supervisor') as any, can_view_pay: isAdmin() }] : []; },
+    setFarm() { /* single demo farm */ },
+    farmId: () => DEMO_FARM,
+    async createFarm() { throw new PermanentError('Registering more farms requires the live FM360 database (Supabase).'); },
+    async listMembers() { return db.profiles.map((p) => ({ farm_id: DEMO_FARM, user_id: p.id, role: p.role === 'admin' ? 'owner' : 'supervisor', can_view_pay: p.role === 'admin', active: p.active, full_name: p.full_name, email: p.email })) as any; },
+    async updateMember(userId, ch) { requireAdmin(); const p = db.profiles.find((x) => x.id === userId)!; if (ch.active !== undefined) p.active = ch.active; if (ch.role) p.role = ch.role === 'supervisor' ? 'operator' : ch.role === 'viewer' ? 'viewer' : 'admin'; save(); },
+    // ---------------- HR ----------------
+    async listEmployees() { return delay(db.hr.employees); },
+    async saveEmployee(e) { requireAdmin(); const i = db.hr.employees.findIndex((x) => x.id === e.id); if (i >= 0) db.hr.employees[i] = e; else db.hr.employees.push(e); save(); },
+    async getConfidential(id) { requireAdmin(); return delay(db.hr.confidential.find((c) => c.employee_id === id) ?? null); },
+    async saveConfidential(c) { requireAdmin(); const i = db.hr.confidential.findIndex((x) => x.employee_id === c.employee_id); if (i >= 0) db.hr.confidential[i] = c; else db.hr.confidential.push(c); save(); },
+    async listTerms() { return isAdmin() ? delay(db.hr.terms) : []; },
+    async addTerms(t) { requireAdmin(); db.hr.terms.push({ ...t, id: uuid() }); save(); },
+    async listAttendance(a, b) { return delay(db.hr.attendance.filter((x) => x.work_date >= a && x.work_date <= b)); },
+    async submitAttendance(p) {
+      if (!me()) throw new Error('Not signed in');
+      const ex = db.hr.attendance.find((x) => x.id === p.id);
+      if (p.action === 'clock_in') {
+        if (ex) return;
+        const emp = db.hr.employees.find((x) => x.id === p.employee_id);
+        if (!emp || emp.status !== 'active') throw new PermanentError('Employee is not active on this farm');
+        const open = db.hr.attendance.find((x) => x.employee_id === p.employee_id && x.status === 'open');
+        if (open) throw new PermanentError(`${emp.first_name} ${emp.surname} is already clocked in. Clock out first.`);
+        db.hr.attendance.push({ id: p.id, employee_id: p.employee_id!, work_date: saDate(new Date(p.at)), clock_in_at: p.at, clock_in_received_at: new Date().toISOString(), clock_in_photo_path: p.photo_path ?? null,
+          clock_in_by: db.currentUser, clock_out_at: null, clock_out_photo_path: null, unpaid_break_minutes: emp.unpaid_break_minutes, paid_break_minutes: 0, comments: null, status: 'open', flags: p.photo_path ? [] : ['missing_photo'] });
+      } else {
+        if (!ex) throw new PermanentError('Clock-in record not found');
+        if (ex.status !== 'open') return;
+        if (p.at <= ex.clock_in_at) throw new PermanentError('Clock-out must be after clock-in');
+        Object.assign(ex, { clock_out_at: p.at, clock_out_received_at: new Date().toISOString(), clock_out_photo_path: p.photo_path ?? null, clock_out_by: db.currentUser,
+          unpaid_break_minutes: p.unpaid_break_minutes ?? ex.unpaid_break_minutes, paid_break_minutes: p.paid_break_minutes ?? 0, comments: p.comments ?? ex.comments, status: 'closed',
+          flags: p.photo_path ? ex.flags : [...new Set([...ex.flags, 'missing_photo'])] });
+      }
+      save();
+    },
+    async correctAttendance(sid, eid, ch, reason) {
+      requireAdmin(); if (!reason.trim()) throw new PermanentError('A reason is required');
+      const c: AttendanceCorrection = { id: uuid(), session_id: sid, employee_id: eid, requested_changes: ch, reason, requested_by: db.currentUser, requested_at: new Date().toISOString(), status: 'pending' };
+      db.hr.corrections.unshift(c); await api.decideCorrection(c.id, true, 'Entered by management');
+    },
+    async listCorrections() { return delay(db.hr.corrections); },
+    async requestCorrection(c) { if (db.hr.corrections.some((x) => x.id === c.id)) return; db.hr.corrections.unshift({ ...c, status: 'pending', requested_at: new Date().toISOString(), requested_by: db.currentUser }); save(); },
+    async decideCorrection(id, ok, note) {
+      requireAdmin(); const c = db.hr.corrections.find((x) => x.id === id)!; if (c.status !== 'pending') throw new PermanentError('Already decided');
+      c.status = ok ? 'approved' : 'rejected'; c.decision_note = note;
+      if (ok) {
+        const ch: any = c.requested_changes;
+        if (c.session_id) { const s = db.hr.attendance.find((x) => x.id === c.session_id)!; const old = { ...s };
+          Object.assign(s, ch, { status: ch.status ?? (ch.clock_out_at || s.clock_out_at ? 'closed' : s.status), flags: [...new Set([...s.flags, 'corrected'])] });
+          audit('attendance_sessions', s.id, 'CORRECTION', Object.fromEntries(Object.keys(ch).map((k) => [k, (old as any)[k]])), ch, c.reason); }
+        else { const s: AttendanceSession = { id: uuid(), employee_id: c.employee_id, work_date: ch.work_date ?? saDate(new Date(ch.clock_in_at)), clock_in_at: ch.clock_in_at, clock_out_at: ch.clock_out_at ?? null,
+          clock_in_photo_path: null, clock_out_photo_path: null, unpaid_break_minutes: ch.unpaid_break_minutes ?? 60, paid_break_minutes: 0, comments: 'Added by approved correction: ' + c.reason, status: ch.clock_out_at ? 'closed' : 'open', flags: ['manual_entry'] };
+          db.hr.attendance.push(s); audit('attendance_sessions', s.id, 'CORRECTION', null, ch, c.reason); }
+      }
+      save();
+    },
+    async listExceptions(a, b) { return delay(db.hr.exceptions.filter((x) => x.work_date >= a && x.work_date <= b)); },
+    async addException(x) { if (db.hr.exceptions.some((e) => e.id === x.id)) return; if (db.hr.exceptions.some((e) => e.employee_id === x.employee_id && e.work_date === x.work_date && e.type === x.type && e.status !== 'rejected')) throw new PermanentError('Already recorded');
+      db.hr.exceptions.push({ ...x, status: 'pending', recorded_by: db.currentUser }); save(); },
+    async decideException(id, ok) { requireAdmin(); db.hr.exceptions.find((x) => x.id === id)!.status = ok ? 'approved' : 'rejected'; save(); },
+    async listActivities() { return delay(db.hr.activities); },
+    async saveActivity(a) { requireAdmin(); if (a.id) Object.assign(db.hr.activities.find((x) => x.id === a.id)!, a); else db.hr.activities.push({ id: db.hr.activities.length + 1, code: a.code, name: a.name, active: true }); save(); },
+    async listAllocations(a, b) { return delay(db.hr.allocations.filter((x) => x.work_date >= a && x.work_date <= b)); },
+    async addAllocation(a) { if (db.hr.allocations.some((x) => x.id === a.id)) return; db.hr.allocations.push(a); save(); },
+    async listLeave() { return delay(db.hr.leave); },
+    async addLeave(l) { db.hr.leave.unshift({ ...l, status: 'pending' }); save(); },
+    async decideLeave(id, ok) { requireAdmin(); db.hr.leave.find((x) => x.id === id)!.status = ok ? 'approved' : 'rejected'; save(); },
+    async listLeaveAdjustments() { return delay(db.hr.leaveAdj); },
+    async addLeaveAdjustment(a) { requireAdmin(); db.hr.leaveAdj.push({ ...a, id: uuid() }); save(); },
+    async listItems() { return isAdmin() ? delay(db.hr.items) : []; },
+    async addItem(i) { requireAdmin(); if ((i.kind === 'deduction' || i.kind === 'advance_recovery') && !i.consent_reference) throw new PermanentError('Deductions need a written consent reference (BCEA s34)'); db.hr.items.unshift(i); save(); },
+    async listStatutoryRules() { return delay(ZA_RULES); },
+    async listHolidays() { const y = Number(saDate().slice(0, 4)); return [...saPublicHolidays(y - 1), ...saPublicHolidays(y), ...saPublicHolidays(y + 1)]; },
+    async listPayrollRuns() { return isAdmin() ? delay([...db.hr.runs].sort((a, b) => b.period_end.localeCompare(a.period_end))) : []; },
+    async listPayrollLines(runId) { return isAdmin() ? delay(db.hr.lines.filter((l) => !runId || l.run_id === runId)) : []; },
+    async savePayrollRun(p) {
+      requireAdmin();
+      let r = p.id ? db.hr.runs.find((x) => x.id === p.id) : undefined;
+      if (r && !['draft', 'awaiting_verification', 'awaiting_approval'].includes(r.status)) throw new PermanentError(`Payroll run is ${r.status} and locked`);
+      if (!r) { r = { id: uuid(), name: p.name!, frequency: p.frequency as any, period_start: p.period_start!, period_end: p.period_end!, employee_filter: p.employee_filter ?? 'all', status: 'draft', totals: p.totals, issues_count: p.issues_count, engine_version: p.engine_version, created_at: new Date().toISOString(), notes: p.notes ?? null }; db.hr.runs.push(r); }
+      else Object.assign(r, { totals: p.totals, issues_count: p.issues_count, engine_version: p.engine_version, status: 'draft' });
+      db.hr.lines = db.hr.lines.filter((l) => l.run_id !== r!.id).concat(p.lines.map((l) => ({ ...l, run_id: r!.id })));
+      save(); return r.id;
+    },
+    async setPayrollStatus(id, st, ref) {
+      requireAdmin(); const r = db.hr.runs.find((x) => x.id === id)!;
+      const next: Record<string, string[]> = { draft: ['awaiting_verification', 'awaiting_approval'], awaiting_verification: ['awaiting_approval', 'draft'], awaiting_approval: ['approved', 'draft'], approved: ['paid'], paid: ['finalised'], finalised: [] };
+      if (!next[r.status].includes(st)) throw new PermanentError(`Cannot move payroll from ${r.status} to ${st}`);
+      if (st === 'approved') {
+        if (r.issues_count > 0) throw new PermanentError(`Resolve the ${r.issues_count} flagged payroll issue(s) before approval`);
+        const emps = new Set(db.hr.lines.filter((l) => l.run_id === id).map((l) => l.employee_id));
+        const clash = db.hr.runs.find((o) => o.id !== id && ['approved', 'paid', 'finalised'].includes(o.status) && o.period_start <= r.period_end && o.period_end >= r.period_start && db.hr.lines.some((l) => l.run_id === o.id && emps.has(l.employee_id)));
+        if (clash) throw new PermanentError('Duplicate payment prevented: an employee in this run is already in another approved run for an overlapping period');
+        r.approved_at = new Date().toISOString();
+      }
+      if (st === 'paid') { r.paid_at = new Date().toISOString(); r.payment_reference = ref ?? null; }
+      if (st === 'finalised') { r.finalised_at = new Date().toISOString(); for (const it of db.hr.items) if (!it.recurring && !it.applied_run_id && it.item_date >= r.period_start && it.item_date <= r.period_end) it.applied_run_id = id; }
+      r.status = st; save();
+    },
+    async bankDetails() { requireAdmin(); return delay(db.hr.confidential.map((c) => ({ employee_id: c.employee_id, bank_name: c.bank_name ?? null, bank_account_holder: c.bank_account_holder ?? null, bank_account_number: c.bank_account_number ?? null, bank_branch_code: c.bank_branch_code ?? null, bank_account_type: c.bank_account_type ?? null, tax_number: c.tax_number ?? null, uif_number: c.uif_number ?? null, id_number: c.id_number ?? null, date_of_birth: c.date_of_birth ?? null }))); },
+    async assistant() { throw new PermanentError('The AI assistant needs the live FM360 server (Supabase "assistant" function and an Anthropic API key). It is not available in demo mode.'); },
   };
   return api;
 }

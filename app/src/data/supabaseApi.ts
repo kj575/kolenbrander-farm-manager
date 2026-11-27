@@ -7,266 +7,266 @@ const BUCKET = 'farm-photos';
 
 function check<T>(res: { data: T; error: any; status?: number }): T {
   if (res.error) {
-    const e = res.error;
-    const code: string = e.code ?? '';
-    const status = res.status ?? 0;
-    const msg = e.message || String(e);
-    // Database/validation/permission errors will never succeed on retry.
+    const e = res.error; const code: string = e.code ?? ''; const status = res.status ?? 0; const msg = e.message || String(e);
+    // Validation / permission errors never succeed on retry → park them for review instead of retrying forever.
     if (/^(P0001|23\d{3}|22\d{3}|42501|42883|PGRST\d+)$/.test(code) || (status >= 400 && status < 500 && ![401, 408, 429].includes(status)))
       throw new PermanentError(msg);
     throw new Error(msg);
   }
   return res.data;
 }
+const num = <T extends Record<string, any>>(rows: T[] | null, fields: string[]) =>
+  (rows ?? []).map((r) => { const o: any = { ...r }; for (const f of fields) if (o[f] !== null && o[f] !== undefined) o[f] = Number(o[f]); return o as T; });
 
 export function createSupabaseApi(url: string, anonKey: string): Api {
-  const sb: SupabaseClient = createClient(url, anonKey, {
-    auth: { persistSession: true, autoRefreshToken: true, storageKey: 'kolenbrander-auth' },
-  });
-
+  const sb: SupabaseClient = createClient(url, anonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fm360-auth' } });
+  let farm = localStorage.getItem('fm360-farm') ?? '';
+  const F = () => { if (!farm) throw new Error('No farm selected'); return farm; };
   const uid = async () => (await sb.auth.getSession()).data.session?.user.id ?? null;
+  /** Farm-scoped query builder: every read is filtered to the current farm (RLS enforces it again on the server). */
+  const from = (t: string) => ({
+    select: (cols = '*') => sb.from(t).select(cols).eq('farm_id', F()),
+    insert: (rows: any) => sb.from(t).insert(Array.isArray(rows) ? rows.map((r) => ({ ...r, farm_id: F() })) : { ...rows, farm_id: F() }),
+    upsert: (rows: any, opts?: any) => sb.from(t).upsert(Array.isArray(rows) ? rows.map((r) => ({ ...r, farm_id: F() })) : { ...rows, farm_id: F() }, opts),
+    update: (vals: any) => sb.from(t).update(vals).eq('farm_id', F()),
+  });
+  const all = async (t: string, build?: (q: any) => any) => {
+    const out: any[] = [];
+    for (let i = 0; ; i += 1000) {
+      let q = from(t).select('*'); if (build) q = build(q);
+      const rows = check(await q.range(i, i + 999)) as any[]; out.push(...rows); if (rows.length < 1000) break;
+    }
+    return out;
+  };
 
   const withBlocks = async (rows: any[]): Promise<Session[]> => {
     if (!rows.length) return [];
-    const ids = rows.map((r) => r.id);
-    const blocks: any[] = [];
-    for (let i = 0; i < ids.length; i += 200) {
-      blocks.push(...((check(await sb.from('session_blocks').select('*').in('session_id', ids.slice(i, i + 200))) as any[]) ?? []));
-    }
-    return rows.map((r) => ({
-      ...r,
-      opening_reading: Number(r.opening_reading),
-      closing_reading: r.closing_reading === null ? null : Number(r.closing_reading),
+    const ids = rows.map((r) => r.id); const blocks: any[] = [];
+    for (let i = 0; i < ids.length; i += 200) blocks.push(...((check(await from('session_blocks').select().in('session_id', ids.slice(i, i + 200))) as any[]) ?? []));
+    return rows.map((r) => ({ ...r, opening_reading: Number(r.opening_reading), closing_reading: r.closing_reading === null ? null : Number(r.closing_reading),
       target_litres_per_tree: r.target_litres_per_tree === null ? null : Number(r.target_litres_per_tree),
-      blocks: blocks.filter((b) => b.session_id === r.id).map((b) => ({ ...b, hectares_snapshot: b.hectares_snapshot === null ? null : Number(b.hectares_snapshot) })),
-    }));
+      blocks: blocks.filter((b) => b.session_id === r.id).map((b) => ({ ...b, hectares_snapshot: b.hectares_snapshot === null ? null : Number(b.hectares_snapshot) })) }));
   };
-
-  const num = <T extends Record<string, any>>(rows: T[], fields: string[]) =>
-    rows.map((r) => { const o: any = { ...r }; for (const f of fields) if (o[f] !== null && o[f] !== undefined) o[f] = Number(o[f]); return o as T; });
 
   const api: Api = {
     mode: 'supabase',
+    // ---------------- farms ----------------
+    async myFarms() {
+      const me = await uid(); if (!me) return [];
+      const res = await sb.from('farm_members').select('role, can_view_pay, active, farm:farms(*)').eq('user_id', me).eq('active', true);
+      if (res.error) { const c = localStorage.getItem('fm360-farms'); return c ? JSON.parse(c) : []; }
+      const out = (res.data as any[]).filter((m) => m.farm?.active).map((m) => ({ farm: m.farm, role: m.role, can_view_pay: m.can_view_pay }));
+      localStorage.setItem('fm360-farms', JSON.stringify(out));
+      return out;
+    },
+    setFarm(id) { farm = id; localStorage.setItem('fm360-farm', id); },
+    farmId: () => farm,
+    async createFarm(name, crop, location) { return check(await sb.rpc('create_farm', { p_name: name, p_crop_code: crop, p_location: location })) as string; },
+    async listMembers() {
+      const rows = check(await from('farm_members').select('*, profile:profiles(full_name)')) as any[];
+      return rows.map((r) => ({ ...r, full_name: r.profile?.full_name }));
+    },
+    async updateMember(userId, changes) { const { full_name: _f, email: _e, ...c } = changes as any; check(await from('farm_members').update(c).eq('user_id', userId)); },
 
+    // ---------------- auth ----------------
     async signIn(email, password) {
       const { error } = await sb.auth.signInWithPassword({ email, password });
       if (error) throw new Error(error.message === 'Invalid login credentials' ? 'Wrong email or password' : error.message);
     },
     async signOut() { await sb.auth.signOut(); },
     async currentProfile() {
-      const { data } = await sb.auth.getSession();
-      const user = data.session?.user;
-      if (!user) return null;
+      const { data } = await sb.auth.getSession(); const user = data.session?.user; if (!user) return null;
       const res = await sb.from('profiles').select('*').eq('id', user.id).maybeSingle();
-      if (res.error) {
-        // offline: use cached profile
-        const cached = localStorage.getItem('kfm-profile');
-        return cached ? JSON.parse(cached) : null;
-      }
-      const p = res.data ? { ...res.data, email: user.email } : null;
-      if (p) localStorage.setItem('kfm-profile', JSON.stringify(p));
+      if (res.error) { const c = localStorage.getItem('fm360-profile'); return c ? JSON.parse(c) : null; }
+      const p = res.data ? { id: res.data.id, full_name: res.data.full_name, role: 'viewer' as const, active: true, email: user.email } : null;
+      if (p) localStorage.setItem('fm360-profile', JSON.stringify(p));
       return p;
     },
-    onAuthChange(cb) {
-      const { data } = sb.auth.onAuthStateChange(() => cb());
-      return () => data.subscription.unsubscribe();
-    },
+    onAuthChange(cb) { const { data } = sb.auth.onAuthStateChange(() => cb()); return () => data.subscription.unsubscribe(); },
 
+    // ---------------- configuration ----------------
     async getConfig() {
-      const [farm, varieties, blocks, targets, meters, gauges, settings] = await Promise.all([
-        sb.from('farm').select('*').maybeSingle(),
-        sb.from('varieties').select('*').order('id'),
-        sb.from('blocks').select('*').order('sort_order'),
-        sb.from('irrigation_targets').select('*').order('effective_from'),
-        sb.from('meters').select('*').order('installed_on'),
-        sb.from('rain_gauges').select('*').order('id'),
-        sb.from('app_settings').select('*'),
-      ]);
+      const [f, orchards, varieties, blocks, targets, meters, gauges, settings] = await Promise.all([
+        sb.from('farms').select('*').eq('id', F()).maybeSingle(), from('orchards').select(), from('varieties').select().order('id'),
+        from('blocks').select().order('sort_order'), from('irrigation_targets').select().order('effective_from'), from('meters').select().order('installed_on'),
+        from('rain_gauges').select().order('id'), from('app_settings').select()]);
+      const fr: any = check(f); const o: any = (check(orchards) as any[])[0];
+      const crops = check(await sb.from('crops').select('*')) as any[];
       return {
-        farm: check(farm) as any,
-        varieties: check(varieties) as any,
-        blocks: num(check(blocks) as any[], ['hectares']),
+        farm: { ...fr, orchard_id: o?.id ?? null, crop: crops.find((c) => c.id === (o?.crop_id ?? fr.primary_crop_id))?.name ?? null, year_planted: o?.year_planted ?? fr.year_established,
+          tree_spacing: o?.tree_spacing ?? null, irrigation_system: o?.irrigation_system ?? null },
+        varieties: check(varieties) as any, blocks: num(check(blocks) as any[], ['hectares']),
         targets: num(check(targets) as any[], ['litres_per_tree', 'green_min_pct', 'green_max_pct', 'orange_min_pct', 'red_above_pct', 'daily_limit_litres']),
-        meters: num(check(meters) as any[], ['initial_reading']),
-        gauges: check(gauges) as any,
+        meters: num(check(meters) as any[], ['initial_reading']), gauges: check(gauges) as any,
         settings: Object.fromEntries((check(settings) as any[]).map((s) => [s.key, s.value])),
       };
     },
-    async saveFarm(f) { check(await sb.from('farm').update(f).eq('id', 1)); },
+    async saveFarm(f) {
+      const { orchard_id, crop: _c, year_planted, tree_spacing, irrigation_system, id: _i, timezone: _t, ...farmCols } = f as any;
+      check(await sb.from('farms').update(farmCols).eq('id', F()));
+      if (orchard_id) check(await from('orchards').update({ year_planted, tree_spacing, irrigation_system }).eq('id', orchard_id));
+    },
     async saveBlockVersion(b, closePreviousOn) {
-      if (b.id) {
-        // in-place edit only for name/notes/sort (sizes change via new version)
-        check(await sb.from('blocks').update({ name: b.name, notes: b.notes, sort_order: b.sort_order, variety_id: b.variety_id }).eq('id', b.id));
-        return;
-      }
-      if (closePreviousOn) check(await sb.from('blocks').update({ effective_to: closePreviousOn }).eq('block_code', b.block_code).is('effective_to', null));
-      const { id: _ignored, ...rest } = b as any;
-      check(await sb.from('blocks').insert(rest));
+      if (b.id) { check(await from('blocks').update({ name: b.name, notes: b.notes, sort_order: b.sort_order, variety_id: b.variety_id }).eq('id', b.id)); return; }
+      if (closePreviousOn) check(await from('blocks').update({ effective_to: closePreviousOn }).eq('block_code', b.block_code).is('effective_to', null));
+      const { id: _x, ...rest } = b as any; check(await from('blocks').insert(rest));
     },
-    async addTarget(t) { check(await sb.from('irrigation_targets').insert({ ...t, created_by: await uid() })); },
-    async saveMeter(m) {
-      if (m.id) check(await sb.from('meters').update(m).eq('id', m.id));
-      else check(await sb.from('meters').insert(m));
-    },
-    async saveSetting(key, value) {
-      check(await sb.from('app_settings').upsert({ key, value, updated_by: await uid(), updated_at: new Date().toISOString() }));
-    },
+    async addTarget(t) { check(await from('irrigation_targets').insert({ ...t, created_by: await uid() })); },
+    async saveMeter(m) { if (m.id) check(await from('meters').update(m).eq('id', m.id)); else check(await from('meters').insert(m)); },
+    async saveSetting(key, value) { check(await from('app_settings').upsert({ key, value, updated_by: await uid(), updated_at: new Date().toISOString() })); },
 
-    async listSessions(from, to) {
-      const rows = check(await sb.from('irrigation_sessions').select('*').gte('farm_date', from).lte('farm_date', to).order('farm_date').order('opening_reading')) as any[];
-      return withBlocks(rows);
-    },
+    // ---------------- irrigation ----------------
+    async listSessions(a, b) { return withBlocks(check(await from('irrigation_sessions').select().gte('farm_date', a).lte('farm_date', b).order('farm_date').order('opening_reading')) as any[]); },
     async openSession() {
-      const me = await uid();
-      const rows = check(await sb.from('irrigation_sessions').select('*').eq('status', 'in_progress').eq('operator_id', me).order('created_at', { ascending: false }).limit(1)) as any[];
+      const rows = check(await from('irrigation_sessions').select().eq('status', 'in_progress').eq('operator_id', await uid()).order('created_at', { ascending: false }).limit(1)) as any[];
       return (await withBlocks(rows))[0] ?? null;
     },
     async lastClosing(meterId) {
-      const rows = check(await sb.from('irrigation_sessions').select('closing_reading, farm_date').eq('meter_id', meterId).eq('status', 'completed')
-        .order('closing_reading', { ascending: false }).limit(1)) as any[];
+      const rows = check(await from('irrigation_sessions').select('closing_reading, farm_date').eq('meter_id', meterId).eq('status', 'completed').order('closing_reading', { ascending: false }).limit(1)) as any[];
       return rows[0] ? { reading: Number(rows[0].closing_reading), date: rows[0].farm_date } : null;
     },
-    async submitSession(p) { check(await sb.rpc('submit_session', { p })); },
-    async submitReport(p) { check(await sb.rpc('submit_daily_report', { p })); },
-    async listReports(from, to) { return check(await sb.from('daily_reports').select('*').gte('farm_date', from).lte('farm_date', to)) as any; },
-    async approveReport(farmDate) {
-      check(await sb.from('daily_reports').update({ status: 'approved', approved_by: await uid(), approved_at: new Date().toISOString() }).eq('farm_date', farmDate));
-    },
-
-    async listRainfall(from, to) {
-      return num(check(await sb.from('rainfall').select('*').gte('farm_date', from).lte('farm_date', to).order('farm_date')) as any[], ['mm']);
-    },
-    async addRainfall(r) {
-      const { error, status } = await sb.from('rainfall').insert({ ...r, recorded_by: await uid() });
-      if (error && error.code === '23505') {
-        // Same id already stored (offline re-send) → fine. Different id same day → real duplicate.
-        const exists = await sb.from('rainfall').select('id').eq('id', r.id).maybeSingle();
-        if (exists.data) return;
+    async submitSession(p) { check(await sb.rpc('submit_session', { p: { ...p, farm_id: p.farm_id ?? farm } })); },
+    async submitReport(p) { check(await sb.rpc('submit_daily_report', { p: { ...p, farm_id: p.farm_id ?? farm } })); },
+    async listReports(a, b) { return check(await from('daily_reports').select().gte('farm_date', a).lte('farm_date', b)) as any; },
+    async approveReport(d) { check(await from('daily_reports').update({ status: 'approved', approved_by: await uid(), approved_at: new Date().toISOString() }).eq('farm_date', d)); },
+    async listRainfall(a, b) { return num(check(await from('rainfall').select().gte('farm_date', a).lte('farm_date', b).order('farm_date')) as any[], ['mm']); },
+    async addRainfall(r: any) {
+      const row = { ...r, farm_id: r.farm_id ?? F(), recorded_by: await uid() };
+      const { error, status } = await sb.from('rainfall').insert(row);
+      if (error?.code === '23505') {
+        if ((await sb.from('rainfall').select('id').eq('id', r.id).maybeSingle()).data) return;
         throw new PermanentError('Rainfall for this day and gauge was already recorded. Ask management to correct it if needed.');
       }
       check({ data: null, error, status });
     },
-    async listProblems(openOnly) {
-      let q = sb.from('problems').select('*').order('reported_at', { ascending: false });
-      if (openOnly) q = q.neq('status', 'resolved');
-      return check(await q) as any;
+    async listProblems(openOnly) { let q = from('problems').select().order('reported_at', { ascending: false }); if (openOnly) q = q.neq('status', 'resolved'); return check(await q) as any; },
+    async addProblem(p: any) {
+      const { error, status } = await sb.from('problems').insert({ ...p, farm_id: p.farm_id ?? F(), reported_by: await uid(), status: 'reported' });
+      if (error?.code === '23505') return; check({ data: null, error, status });
     },
-    async addProblem(p) {
-      const { error, status } = await sb.from('problems').insert({ ...p, reported_by: await uid(), status: 'reported' });
-      if (error?.code === '23505') return;   // already synced
-      check({ data: null, error, status });
-    },
-    async updateProblem(id, changes) {
-      const extra = changes.status === 'resolved' ? { resolved_at: new Date().toISOString() } : {};
-      check(await sb.from('problems').update({ ...changes, ...extra }).eq('id', id));
-    },
-
-    async listInstructions(fromDate) {
-      let q = sb.from('instructions').select('*').order('valid_from', { ascending: false });
-      if (fromDate) q = q.gte('valid_to', fromDate);
-      return num(check(await q) as any[], ['target_litres_per_tree']);
-    },
-    async saveInstruction(i) {
-      check(await sb.from('instructions').upsert({ ...i, created_by: await uid() }));
-    },
-    async listAcks() { return check(await sb.from('instruction_acks').select('*')) as any; },
+    async updateProblem(id, ch) { check(await from('problems').update({ ...ch, ...(ch.status === 'resolved' ? { resolved_at: new Date().toISOString() } : {}) }).eq('id', id)); },
+    async listInstructions(fromDate) { let q = from('instructions').select().order('valid_from', { ascending: false }); if (fromDate) q = q.gte('valid_to', fromDate); return num(check(await q) as any[], ['target_litres_per_tree']); },
+    async saveInstruction(i) { check(await from('instructions').upsert({ ...i, created_by: await uid() })); },
+    async listAcks() { return check(await from('instruction_acks').select()) as any; },
     async ackInstruction(instructionId, completed, note) {
       const me = await uid();
-      const existing = check(await sb.from('instruction_acks').select('*').eq('instruction_id', instructionId).eq('user_id', me).maybeSingle()) as any;
-      if (!existing) check(await sb.from('instruction_acks').insert({ instruction_id: instructionId, user_id: me }));
-      if (completed) check(await sb.from('instruction_acks').update({ completed_at: new Date().toISOString(), completion_note: note ?? null }).eq('instruction_id', instructionId).eq('user_id', me));
+      const ex = check(await from('instruction_acks').select().eq('instruction_id', instructionId).eq('user_id', me).maybeSingle());
+      if (!ex) check(await from('instruction_acks').insert({ instruction_id: instructionId, user_id: me }));
+      if (completed) check(await from('instruction_acks').update({ completed_at: new Date().toISOString(), completion_note: note ?? null }).eq('instruction_id', instructionId).eq('user_id', me));
     },
 
+    // ---------------- photos ----------------
     async uploadPhoto(path, blob) {
       const { error } = await sb.storage.from(BUCKET).upload(path, blob, { upsert: false, contentType: blob.type || 'image/jpeg' });
-      if (error && !/exists|duplicate/i.test(error.message)) throw new Error(error.message);
+      if (error && !/exists|duplicate/i.test(error.message)) {
+        if (/row-level security|unauthori[sz]ed|403/i.test(error.message)) throw new PermanentError(error.message);
+        throw new Error(error.message);
+      }
     },
-    async photoUrl(path) {
-      const { data } = await sb.storage.from(BUCKET).createSignedUrl(path, 3600);
-      return data?.signedUrl ?? null;
-    },
+    async photoUrl(path) { const { data } = await sb.storage.from(BUCKET).createSignedUrl(path, 3600); return data?.signedUrl ?? null; },
 
-    async alerts(days = 14) { return check(await sb.rpc('current_alerts', { p_days: days })) as any; },
-    async applyCorrection(table, id, changes, reason) {
-      check(await sb.rpc('apply_correction', { p_table: table, p_id: id, p_changes: changes, p_reason: reason }));
-    },
-    async correctSessionBlock(sessionId, blockCode, planned, actual, completed, reason) {
-      check(await sb.rpc('correct_session_block', { p_session: sessionId, p_block: blockCode, p_planned: planned, p_actual: actual, p_completed: completed, p_reason: reason }));
-    },
+    // ---------------- management ----------------
+    async alerts(days = 14) { return check(await sb.rpc('current_alerts', { p_farm: F(), p_days: days })) as any; },
+    async applyCorrection(t, id, ch, reason) { check(await sb.rpc('apply_correction', { p_table: t, p_id: id, p_changes: ch, p_reason: reason })); },
+    async correctSessionBlock(s, b, pl, ac, co, reason) { check(await sb.rpc('correct_session_block', { p_session: s, p_block: b, p_planned: pl, p_actual: ac, p_completed: co, p_reason: reason })); },
     async createAdminSession(s) {
       const { blocks, ...row } = s;
-      check(await sb.from('irrigation_sessions').insert({ ...row, source: 'manual_admin' }));
-      if (blocks.length) check(await sb.from('session_blocks').insert(blocks.map((b) => ({ ...b, session_id: s.id, trees_snapshot: undefined, hectares_snapshot: undefined }))));
+      check(await from('irrigation_sessions').insert({ ...row, source: row.source ?? 'manual_admin' }));
+      if (blocks.length) check(await from('session_blocks').insert(blocks.map((b) => ({ block_code: b.block_code, planned_minutes: b.planned_minutes, actual_minutes: b.actual_minutes, completed: b.completed, session_id: s.id }))));
     },
-    async listAudit(limit = 300) { return check(await sb.from('audit_log').select('*').order('id', { ascending: false }).limit(limit)) as any; },
-    async listProfiles() { return check(await sb.from('profiles').select('*').order('full_name')) as any; },
-    async updateProfile(id, changes) { check(await sb.from('profiles').update(changes).eq('id', id)); },
-    async createUser(email, password, full_name, role) {
-      const { data, error } = await sb.functions.invoke('admin-users', { body: { email, password, full_name, role } });
-      if (error) throw new Error(error.message);
-      if (data?.error) throw new Error(data.error);
+    async listAudit(limit = 300) { return check(await from('audit_log').select().order('id', { ascending: false }).limit(limit)) as any; },
+    async listProfiles() {
+      const rows = check(await from('farm_members').select('*, profile:profiles(id, full_name)')) as any[];
+      return rows.map((r) => ({ id: r.user_id, full_name: r.profile?.full_name ?? '—', role: r.role === 'supervisor' ? 'operator' : r.role === 'viewer' ? 'viewer' : 'admin', active: r.active }));
     },
-    async deviceStatuses() { return check(await sb.from('device_sync_status').select('*')) as any; },
-    async heartbeat(s) {
-      const me = await uid(); if (!me) return;
-      check(await sb.from('device_sync_status').upsert({ ...s, user_id: me, last_sync_at: new Date().toISOString() }));
+    async updateProfile(id, ch) { if (ch.full_name) check(await sb.from('profiles').update({ full_name: ch.full_name }).eq('id', id)); },
+    async createUser(email, password, full_name, role, can_view_pay) {
+      const { data, error } = await sb.functions.invoke('admin-users', { body: { email, password, full_name, role, can_view_pay, farm_id: F() } });
+      if (error) throw new Error(error.message); if (data?.error) throw new Error(data.error);
     },
+    async deviceStatuses() { return check(await from('device_sync_status').select()) as any; },
+    async heartbeat(s) { const me = await uid(); if (!me || !farm) return; check(await from('device_sync_status').upsert({ ...s, user_id: me, last_sync_at: new Date().toISOString() })); },
 
-    async createImportBatch(sourceName, messages) {
-      const batch = check(await sb.from('import_batches').insert({ source_name: sourceName, message_count: messages.length, created_by: await uid() }).select('id').single()) as any;
-      for (let i = 0; i < messages.length; i += 500) {
-        check(await sb.from('import_messages').insert(messages.slice(i, i + 500).map((m) => ({ ...m, batch_id: batch.id }))));
-      }
-      return batch.id;
+    // ---------------- import ----------------
+    async createImportBatch(name, messages) {
+      const b = check(await from('import_batches').insert({ source_name: name, message_count: messages.length, created_by: await uid() }).select('id').single()) as any;
+      for (let i = 0; i < messages.length; i += 500) check(await from('import_messages').insert(messages.slice(i, i + 500).map((m) => ({ ...m, batch_id: b.id }))));
+      return b.id;
     },
-    async listImportMessages(batchId) {
-      const out: any[] = [];
-      for (let from = 0; ; from += 1000) {
-        const rows = check(await sb.from('import_messages').select('*').eq('batch_id', batchId).order('line_no').range(from, from + 999)) as any[];
-        out.push(...rows); if (rows.length < 1000) break;
-      }
-      return out;
-    },
-    async setMessageAttachmentPath(messageId, path) { check(await sb.from('import_messages').update({ attachment_path: path }).eq('id', messageId)); },
-    async addCandidates(batchId, c) {
-      if (c.length) check(await sb.from('import_candidates').insert(c.map((x) => ({ ...x, batch_id: batchId }))));
-    },
-    async listCandidates() {
-      return num(check(await sb.from('import_candidates').select('*').order('farm_date', { nullsFirst: true })) as any[], ['opening_reading', 'closing_reading', 'rainfall_mm']);
-    },
-    async updateCandidate(id, changes) {
-      check(await sb.from('import_candidates').update({ ...changes, ...(changes.status && changes.status !== 'pending' ? { reviewed_by: await uid(), reviewed_at: new Date().toISOString() } : {}) }).eq('id', id));
-    },
+    async listImportMessages(batchId) { return all('import_messages', (q) => q.eq('batch_id', batchId).order('line_no')); },
+    async setMessageAttachmentPath(id, path) { check(await from('import_messages').update({ attachment_path: path }).eq('id', id)); },
+    async addCandidates(batchId, c) { if (c.length) check(await from('import_candidates').insert(c.map((x) => ({ ...x, batch_id: batchId })))); },
+    async listCandidates() { return num(check(await from('import_candidates').select().order('farm_date', { nullsFirst: true })) as any[], ['opening_reading', 'closing_reading', 'rainfall_mm']); },
+    async updateCandidate(id, ch) { check(await from('import_candidates').update({ ...ch, ...(ch.status && ch.status !== 'pending' ? { reviewed_by: await uid(), reviewed_at: new Date().toISOString() } : {}) }).eq('id', id)); },
     async approveCandidate(id, note) { check(await sb.rpc('approve_import_candidate', { p_id: id, p_note: note || null })); },
-    async readMeterPhoto(path) {
-      const { data, error } = await sb.functions.invoke('read-meter', { body: { path } });
-      if (error) throw new Error(error.message);
-      return data;
-    },
-
-    async listMeterReadings(meterId) {
-      let q = sb.from('meter_readings').select('*').order('read_at', { ascending: false }).limit(500);
-      if (meterId) q = q.eq('meter_id', meterId);
-      return num(check(await q) as any[], ['reading', 'pump_hours']);
-    },
-    async addMeterReading(r) { check(await sb.from('meter_readings').insert({ ...r, recorded_by: await uid() })); },
-
+    async readMeterPhoto(path) { const { data, error } = await sb.functions.invoke('read-meter', { body: { path } }); if (error) throw new Error(error.message); return data; },
+    async listMeterReadings(meterId) { let q = from('meter_readings').select().order('read_at', { ascending: false }).limit(500); if (meterId) q = q.eq('meter_id', meterId); return num(check(await q) as any[], ['reading', 'pump_hours']); },
+    async addMeterReading(r) { check(await from('meter_readings').insert({ ...r, recorded_by: await uid() })); },
     async exportAll() {
-      const tables = ['farm', 'varieties', 'blocks', 'irrigation_targets', 'meters', 'rain_gauges', 'app_settings', 'profiles',
-        'instructions', 'instruction_acks', 'irrigation_sessions', 'session_blocks', 'daily_reports', 'rainfall', 'problems',
-        'audit_log', 'import_batches', 'import_candidates', 'import_messages', 'meter_readings', 'dams', 'dam_levels',
-        'abstraction_limits', 'harvests', 'input_applications', 'soil_moisture_readings', 'electricity_costs'];
-      const out: Record<string, unknown[]> = {};
-      for (const t of tables) {
-        const rows: unknown[] = [];
-        for (let from = 0; ; from += 1000) {
-          const res = await sb.from(t).select('*').range(from, from + 999);
-          if (res.error) break;
-          rows.push(...res.data); if (res.data.length < 1000) break;
-        }
-        out[t] = rows;
-      }
+      const tables = ['varieties', 'orchards', 'blocks', 'irrigation_targets', 'meters', 'rain_gauges', 'app_settings', 'farm_members', 'instructions', 'instruction_acks',
+        'irrigation_sessions', 'session_blocks', 'daily_reports', 'rainfall', 'problems', 'audit_log', 'import_batches', 'import_candidates', 'import_messages',
+        'meter_readings', 'employees', 'employee_terms', 'attendance_sessions', 'attendance_exceptions', 'attendance_corrections', 'activities', 'task_allocations',
+        'leave_requests', 'leave_adjustments', 'payroll_items', 'payroll_runs', 'payroll_lines'];
+      const out: Record<string, unknown[]> = { farm: [check(await sb.from('farms').select('*').eq('id', F()).single())] };
+      for (const t of tables) { try { out[t] = await all(t); } catch { out[t] = []; } }   // tables the user may not read are skipped
       return out;
+    },
+
+    // ---------------- HR, attendance & payroll ----------------
+    async listEmployees() { return num(check(await from('employees').select().order('employee_no')) as any[], ['normal_hours_per_day']); },
+    async saveEmployee(e) {
+      const { farm_id: _f, ...row } = e as any;
+      const exists = check(await from('employees').select('id').eq('id', e.id).maybeSingle());
+      check(exists ? await from('employees').update(row).eq('id', e.id) : await from('employees').insert(row));
+    },
+    async getConfidential(id) { return ((check(await sb.rpc('get_employee_confidential', { p_employee: id, p_purpose: 'view employee record' })) as any[]) ?? [])[0] ?? null; },
+    async saveConfidential(c) { check(await from('employee_confidential').upsert(c, { onConflict: 'employee_id' })); },
+    async listTerms() { return num(check(await from('employee_terms').select().order('effective_from')) as any[], ['hourly_rate', 'daily_rate', 'monthly_salary', 'ordinary_hours_per_week', 'annual_leave_days']); },
+    async addTerms(t) { check(await from('employee_terms').insert({ ...t, created_by: await uid() })); },
+    async listAttendance(a, b) { return all('attendance_sessions', (q) => q.gte('work_date', a).lte('work_date', b).order('clock_in_at')); },
+    async submitAttendance(p) { check(await sb.rpc('submit_attendance', { p: { ...p, farm_id: p.farm_id ?? farm } })); },
+    async correctAttendance(s, e, ch, reason) { check(await sb.rpc('correct_attendance', { p_session: s, p_employee: e, p_changes: ch, p_reason: reason })); },
+    async listCorrections() { return check(await from('attendance_corrections').select().order('requested_at', { ascending: false }).limit(300)) as any; },
+    async requestCorrection(c) {
+      const { error, status } = await sb.from('attendance_corrections').insert({ ...c, farm_id: (c as any).farm_id ?? F(), requested_by: await uid() });
+      if (error?.code === '23505') return; check({ data: null, error, status });
+    },
+    async decideCorrection(id, ok, note) { check(await sb.rpc('decide_attendance_correction', { p_id: id, p_approve: ok, p_note: note || null })); },
+    async listExceptions(a, b) { return check(await from('attendance_exceptions').select().gte('work_date', a).lte('work_date', b)) as any; },
+    async addException(x: any) {
+      const { error, status } = await sb.from('attendance_exceptions').insert({ ...x, farm_id: x.farm_id ?? F(), recorded_by: await uid(), status: 'pending' });
+      if (error?.code === '23505' && (await sb.from('attendance_exceptions').select('id').eq('id', x.id).maybeSingle()).data) return;
+      check({ data: null, error, status });
+    },
+    async decideException(id, ok) { check(await sb.rpc('decide_exception', { p_id: id, p_approve: ok })); },
+    async listActivities() { return check(await from('activities').select().order('id')) as any; },
+    async saveActivity(a) { if (a.id) check(await from('activities').update({ name: a.name, active: a.active }).eq('id', a.id)); else check(await from('activities').insert({ code: a.code, name: a.name })); },
+    async listAllocations(a, b) { return num(check(await from('task_allocations').select().gte('work_date', a).lte('work_date', b)) as any[], ['hours']); },
+    async addAllocation(a: any) {
+      const { error, status } = await sb.from('task_allocations').insert({ ...a, farm_id: a.farm_id ?? F(), captured_by: await uid() });
+      if (error?.code === '23505') return; check({ data: null, error, status });
+    },
+    async listLeave() { return num(check(await from('leave_requests').select().order('start_date', { ascending: false })) as any[], ['days']); },
+    async addLeave(l) { check(await from('leave_requests').insert({ ...l, requested_by: await uid(), status: 'pending' })); },
+    async decideLeave(id, ok) { check(await sb.rpc('decide_leave', { p_id: id, p_approve: ok })); },
+    async listLeaveAdjustments() { return num(check(await from('leave_adjustments').select()) as any[], ['days']); },
+    async addLeaveAdjustment(a) { check(await from('leave_adjustments').insert({ ...a, created_by: await uid() })); },
+    async listItems() { return num(check(await from('payroll_items').select().order('item_date', { ascending: false })) as any[], ['amount']); },
+    async addItem(i) { check(await from('payroll_items').insert({ ...i, created_by: await uid() })); },
+    async listStatutoryRules() { return check(await sb.from('statutory_rules').select('*').eq('country', 'ZA').order('effective_from')) as any; },
+    async listHolidays() {
+      const rows = check(await sb.from('public_holidays').select('holiday, name').or(`farm_id.is.null,farm_id.eq.${F()}`)) as any[];
+      return rows.map((r) => ({ date: r.holiday, name: r.name }));
+    },
+    async listPayrollRuns() { return check(await from('payroll_runs').select().order('period_end', { ascending: false })) as any; },
+    async listPayrollLines(runId) { let q = from('payroll_lines').select(); if (runId) q = q.eq('run_id', runId); return num(check(await q) as any[], ['gross', 'total_deductions', 'net', 'employer_cost']); },
+    async savePayrollRun(p) { return check(await sb.rpc('save_payroll_run', { p: { ...p, farm_id: F() } })) as string; },
+    async setPayrollStatus(id, st, ref, proof) { check(await sb.rpc('set_payroll_status', { p_run: id, p_status: st, p_reference: ref ?? null, p_proof_path: proof ?? null })); },
+    async bankDetails(purpose) { return check(await sb.rpc('get_farm_bank_details', { p_farm: F(), p_purpose: purpose })) as any; },
+    async assistant(messages) {
+      const { data, error } = await sb.functions.invoke('assistant', { body: { farm_id: F(), messages } });
+      if (error) throw new Error(error.message); if (data?.error) throw new Error(data.error);
+      return data;
     },
   };
   return api;

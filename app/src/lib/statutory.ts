@@ -1,0 +1,14 @@
+// Default South African statutory rules — identical to supabase/seed.sql.
+// Used by demo mode; the live system reads them from the statutory_rules table.
+import type { StatutoryRule } from '../data/types';
+
+export const ZA_RULES: StatutoryRule[] = [
+  { key: 'minimum_wage', effective_from: '2025-03-01', value: { hourly: 28.79 }, verified: true, source: 'National Minimum Wage Act' },
+  { key: 'minimum_wage', effective_from: '2026-03-01', value: { hourly: 30.23 }, verified: true, source: 'Minister of Employment and Labour, 3 Feb 2026' },
+  { key: 'uif', effective_from: '2021-06-01', value: { employee_rate: 0.01, employer_rate: 0.01, monthly_ceiling: 17712 }, verified: true, source: 'UIF Contributions Act' },
+  { key: 'sdl', effective_from: '2000-04-01', value: { rate: 0.01, annual_payroll_threshold: 500000 }, verified: false, source: 'Skills Development Levies Act' },
+  { key: 'paye', effective_from: '2025-03-01', verified: false, source: 'SARS 2025/26', value: { tax_year: '2025/26', brackets: [[0, 237100, 0, 0.18], [237101, 370500, 42678, 0.26], [370501, 512800, 77362, 0.31], [512801, 673000, 121475, 0.36], [673001, 857900, 179147, 0.39], [857901, 1817000, 251258, 0.41], [1817001, null, 644489, 0.45]], rebates: { primary: 17235, secondary: 9444, tertiary: 3145 }, periods_per_year: { daily: 365, weekly: 52, fortnightly: 26, monthly: 12 } } },
+  { key: 'paye', effective_from: '2026-03-01', verified: false, source: 'SARS 2026/27 (verify)', notes: 'Verify against the official SARS tables before paying salaries', value: { tax_year: '2026/27', brackets: [[0, 245100, 0, 0.18], [245101, 383100, 44118, 0.26], [383101, 530200, 79998, 0.31], [530201, 695800, 125599, 0.36], [695801, 887000, 185215, 0.39], [887001, 1878600, 259783, 0.41], [1878601, null, 666339, 0.45]], rebates: { primary: 17820, secondary: 9765, tertiary: 3249 }, periods_per_year: { daily: 365, weekly: 52, fortnightly: 26, monthly: 12 } } },
+  { key: 'working_time', effective_from: '2019-01-01', verified: false, source: 'BCEA ss 9–18, s 9A', value: { ordinary_week_hours: 45, ordinary_day_hours_5day: 9, ordinary_day_hours_6day: 8, overtime_multiplier: 1.5, overtime_max_week: 10, overtime_max_day: 3, sunday_multiplier: 2, sunday_multiplier_if_ordinary: 1.5, public_holiday_multiplier: 2, min_paid_hours_per_day: 4, night_start: '18:00', night_end: '06:00', night_allowance_per_hour: 0, meal_interval_after_hours: 5, meal_interval_minutes: 60 } },
+  { key: 'leave', effective_from: '2019-01-01', verified: false, source: 'BCEA ss 20–27', value: { annual_days_5day: 15, annual_days_6day: 18, annual_alt_days_worked_per_day: 17, sick_days_cycle_5day: 30, sick_days_cycle_6day: 36, sick_cycle_months: 36, sick_first6m_days_worked_per_day: 26, family_responsibility_days: 3, family_min_months: 4, family_min_days_per_week: 4 } },
+];

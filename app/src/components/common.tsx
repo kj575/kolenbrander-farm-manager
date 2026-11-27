@@ -107,3 +107,73 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]): { data: T | 
   }, [...deps, tick]);
   return { data, error, loading, reload: () => setTick((t) => t + 1) };
 }
+
+/**
+ * Live camera for attendance evidence. Uses the camera stream directly
+ * (getUserMedia) so a saved gallery picture cannot be submitted. The
+ * employee name, farm and capture time are stamped onto the image.
+ */
+export function LiveCamera({ refPhoto, stampLines, onCapture, onCancel, allowNoCamera }: {
+  refPhoto?: string | null; stampLines: string[]; onCapture: (photo: Blob | null) => void; onCancel?: () => void; allowNoCamera?: boolean;
+}) {
+  const video = useRef<HTMLVideoElement>(null);
+  const [stream, setStream] = useState<MediaStream | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [facing, setFacing] = useState<'environment' | 'user'>('environment');
+  const [shot, setShot] = useState<{ blob: Blob; url: string } | null>(null);
+
+  useEffect(() => {
+    let s: MediaStream | null = null; let alive = true;
+    (async () => {
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser cannot open the camera.');
+        s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: { ideal: 1280 } }, audio: false });
+        if (!alive) { s.getTracks().forEach((t) => t.stop()); return; }
+        setStream(s); setError(null);
+        if (video.current) { video.current.srcObject = s; await video.current.play().catch(() => undefined); }
+      } catch (e: any) { setError(e?.name === 'NotAllowedError' ? 'Camera permission was refused. Allow camera access for FM360 in the phone settings.' : String(e?.message ?? e)); }
+    })();
+    return () => { alive = false; s?.getTracks().forEach((t) => t.stop()); };
+  }, [facing]);
+  useEffect(() => () => { if (shot) URL.revokeObjectURL(shot.url); }, [shot]);
+
+  const capture = async () => {
+    const v = video.current; if (!v || !v.videoWidth) return;
+    const scale = Math.min(1, 1280 / Math.max(v.videoWidth, v.videoHeight));
+    const c = document.createElement('canvas'); c.width = Math.round(v.videoWidth * scale); c.height = Math.round(v.videoHeight * scale);
+    const g = c.getContext('2d')!; g.drawImage(v, 0, 0, c.width, c.height);
+    const lines = [...stampLines, new Date().toLocaleString('en-ZA', { timeZone: 'Africa/Johannesburg' })];
+    const fs = Math.max(16, Math.round(c.width / 32));
+    g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(0, c.height - lines.length * fs * 1.35 - 12, c.width, lines.length * fs * 1.35 + 12);
+    g.fillStyle = '#fff'; g.font = `bold ${fs}px system-ui, Arial`;
+    lines.forEach((l, i) => g.fillText(l, 12, c.height - (lines.length - i - 1) * fs * 1.35 - 12));
+    const blob: Blob = await new Promise((r) => c.toBlob((b) => r(b!), 'image/jpeg', 0.8));
+    setShot({ blob, url: URL.createObjectURL(blob) });
+  };
+
+  return (
+    <div>
+      <div className="camera">
+        {shot ? <img className="shot" src={shot.url} alt="captured" /> : <video ref={video} playsInline muted />}
+        {refPhoto && <img className="ref" src={refPhoto} alt="registered" title="Registered photo for comparison" />}
+        <div className="stamp">{stampLines.join(' · ')}</div>
+      </div>
+      {error && <div className="error">{error}</div>}
+      {shot ? (
+        <div className="op-tiles">
+          <button className="big-btn white" onClick={() => setShot(null)}>↺ Retake</button>
+          <button className="big-btn start" style={{ minHeight: 90, fontSize: '1.3rem' }} onClick={() => onCapture(shot.blob)}>✓ SAVE</button>
+        </div>
+      ) : (
+        <>
+          <button className="big-btn start" style={{ minHeight: 100 }} disabled={!stream} onClick={capture}>📷 TAKE PHOTO</button>
+          <div className="row between">
+            <button className="btn ghost" onClick={() => setFacing(facing === 'environment' ? 'user' : 'environment')}>⇄ Switch camera</button>
+            {onCancel && <button className="btn ghost" onClick={onCancel}>Cancel</button>}
+          </div>
+          {error && allowNoCamera && <button className="btn secondary mt" onClick={() => { if (confirm('Save WITHOUT a photo? Management will see this record flagged "photo missing".')) onCapture(null); }}>Save without photo (flagged)</button>}
+        </>
+      )}
+    </div>
+  );
+}

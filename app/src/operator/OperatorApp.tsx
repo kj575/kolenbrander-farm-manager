@@ -6,6 +6,7 @@ import { blocksOn, checkReadings, dayFigures, instructionOn, parseReading, sessi
 import { addDays, fmtDate, fmtDateLong, fmtNum, fmtTime, minutesToHM, NO_IRRIGATION_LABELS, PROBLEM_LABELS, saDate, uuid } from '../lib/format';
 import { cached, cacheDel, cacheGet, cacheSet, deviceId, enqueue, listOutbox, retryItem, savePhoto, type OutboxItem } from '../offline/outbox';
 import { PhotoCapture, Stepper } from '../components/common';
+import { AttendanceScreen, AttendanceTile, TasksScreen } from './Attendance';
 
 // ---------------------------------------------------------------------
 // Local state helpers (everything works without signal)
@@ -65,6 +66,8 @@ export function OperatorRoutes() {
         <Route path="rain" element={<RainEntry />} />
         <Route path="problem" element={<ProblemEntry />} />
         <Route path="history" element={<History />} />
+        <Route path="attendance" element={<AttendanceScreen />} />
+        <Route path="tasks" element={<TasksScreen />} />
       </Routes>
     </div>
   );
@@ -150,7 +153,9 @@ function Home() {
         <button className="big-btn blue" onClick={() => nav('/levy/summary')}>TODAY’S SUMMARY & SUBMIT<small>Check the totals and send the daily report</small></button>
       )}
 
+      <AttendanceTile />
       <div className="op-tiles">
+        <button className="big-btn white" onClick={() => nav('/levy/tasks')}>🧑‍🌾 Daily tasks</button>
         <button className="big-btn white" onClick={() => nav('/levy/rain')}>🌧 Rainfall</button>
         <button className="big-btn white" onClick={() => nav('/levy/problem')}>⚠ Report problem</button>
         <button className="big-btn white" onClick={() => nav('/levy/none')}>NO IRRIGATION TODAY</button>
@@ -216,7 +221,7 @@ function Start() {
     if (!photo && !confirm('No photo of the meter. Start without a photo?')) return;
     setBusy(true);
     const id = uuid();
-    const photoPath = photo ? `sessions/${today}/${id}/opening.jpg` : null;
+    const photoPath = photo ? `${api.farmId()}/irrigation/${today}/${id}/opening.jpg` : null;
     if (photo && photoPath) await savePhoto(photoPath, photo);
     const startedAt = new Date().toISOString();
     const blocks = selected.map((c) => ({ block_code: c, planned_minutes: minutes, actual_minutes: null, completed: false }));
@@ -292,7 +297,7 @@ function Start() {
 // ---------------------------------------------------------------------
 function Stop() {
   const nav = useNavigate();
-  const { config } = useApp();
+  const { config, api } = useApp();
   const [s, setS] = useState<Session | null>(null);
   const [readingText, setReadingText] = useState('');
   const [photo, setPhoto] = useState<Blob | null>(null);
@@ -323,7 +328,7 @@ function Stop() {
     if (check?.ok && check.m3 === 0 && !confirm('The meter did not move (0 m³). Is that correct?')) return;
     if (!photo && !confirm('No photo of the closing meter. Continue without a photo?')) return;
     setBusy(true);
-    const photoPath = photo ? `sessions/${s.farm_date}/${s.id}/closing.jpg` : null;
+    const photoPath = photo ? `${api.farmId()}/irrigation/${s.farm_date}/${s.id}/closing.jpg` : null;
     if (photo && photoPath) await savePhoto(photoPath, photo);
     const endedAt = new Date().toISOString();
     const blocks = lines.map((l) => ({ block_code: l.block_code, actual_minutes: l.completed ? l.minutes : 0, completed: l.completed }));
@@ -482,7 +487,7 @@ function NoIrrigation() {
 // Rainfall
 // ---------------------------------------------------------------------
 function RainEntry() {
-  const { config } = useApp();
+  const { config, api } = useApp();
   const nav = useNavigate();
   const gauges = config.gauges.filter((g) => g.active);
   const [date, setDate] = useState(saDate());
@@ -507,7 +512,7 @@ function RainEntry() {
         const v = parseReading(mm);
         if (v === null || v > 500) return setError('Enter the rainfall in millimetres.');
         const id = uuid();
-        const path = photo ? `rainfall/${date}/${id}.jpg` : null;
+        const path = photo ? `${api.farmId()}/rainfall/${date}/${id}.jpg` : null;
         if (photo && path) await savePhoto(path, photo);
         const row = { id, farm_date: date, gauge_id: gauge, mm: v, comments: comments || null, photo_path: path };
         await enqueue({ kind: 'rainfall', payload: row });
@@ -523,7 +528,7 @@ function RainEntry() {
 // Problem report
 // ---------------------------------------------------------------------
 function ProblemEntry() {
-  const { config } = useApp();
+  const { config, api } = useApp();
   const nav = useNavigate();
   const [cat, setCat] = useState<ProblemCategory | null>(null);
   const [block, setBlock] = useState<string>('');
@@ -549,7 +554,7 @@ function ProblemEntry() {
       <button className={'choice' + (serious ? ' on' : '')} onClick={() => setSerious(!serious)}>{serious ? '☑' : '☐'} SERIOUS — irrigation cannot continue properly</button>
       <button className="big-btn stop" style={{ minHeight: 90, fontSize: '1.4rem' }} disabled={!cat || (cat === 'other' && !desc.trim())} onClick={async () => {
         const id = uuid(); const today = saDate();
-        const path = photo ? `problems/${today}/${id}.jpg` : null;
+        const path = photo ? `${api.farmId()}/problems/${today}/${id}.jpg` : null;
         if (photo && path) await savePhoto(path, photo);
         const active = await cacheGet<Session>(ACTIVE);
         const row = { id, farm_date: today, block_code: block || null, category: cat!, description: desc || null, photo_paths: path ? [path] : [], severity: serious ? 3 : 2, session_id: active?.id ?? null, reported_at: new Date().toISOString() };

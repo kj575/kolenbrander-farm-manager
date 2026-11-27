@@ -27,12 +27,12 @@ jobs:
           test -n "$SUPABASE_DB_URL" && test -n "$BACKUP_PASSPHRASE"
           STAMP=$(TZ=Africa/Johannesburg date +%Y-%m-%d)
           /usr/lib/postgresql/17/bin/pg_dump "$SUPABASE_DB_URL" --format=custom --no-owner --no-privileges \
-            --schema=public --schema=auth --schema=storage -f kolenbrander-$STAMP.dump
-          gpg --batch --yes --pinentry-mode loopback --passphrase "$BACKUP_PASSPHRASE" --symmetric --cipher-algo AES256 kolenbrander-$STAMP.dump
-          rm kolenbrander-$STAMP.dump
+            --schema=public --schema=auth --schema=storage -f fm360-$STAMP.dump
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$BACKUP_PASSPHRASE" --symmetric --cipher-algo AES256 fm360-$STAMP.dump
+          rm fm360-$STAMP.dump
           ls -lh
       - uses: actions/upload-artifact@v4
         with:
-          name: kolenbrander-db-backup
+          name: fm360-db-backup
           path: '*.dump.gpg'
           retention-days: 90

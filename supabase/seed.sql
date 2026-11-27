@@ -1,83 +1,111 @@
 -- =====================================================================
--- Initial configuration for Farm Kolenbrander.
--- Every value here is editable later in the administrator screens.
+-- FM360 seed: platform catalogue, statutory rules (ZA), and the first
+-- registered farm — Farm Kolenbrander. Everything is editable later.
 -- =====================================================================
 
-insert into farm (id, name, location, crop, year_planted, tree_spacing, irrigation_system)
-values (1, 'Farm Kolenbrander', 'Mbombela, Mpumalanga, South Africa', 'Macadamia nuts', 2017, '4 m × 8 m',
-        'Micro-sprinklers / misters')
-on conflict (id) do nothing;
-
-insert into varieties (code, name) values ('A4', 'A4'), ('816', '816') on conflict do nothing;
-
--- 12 blocks.  The per-block split below is a PLACEHOLDER that adds up to
--- the confirmed totals (10 ha, 3,120 trees; A4 7 ha / 816 3 ha at
--- 4 m × 8 m = 312 trees/ha).  Replace with the real per-block figures in
--- Settings → Blocks; the app never assumes blocks are equal.
-insert into blocks (block_code, name, variety_id, hectares, trees, sort_order, effective_from)
-select code, 'Block ' || n, (select id from varieties where code = v), ha, trees, n, '2017-01-01'
-from (values
-  (1,  'B01', 'A4',  0.875, 273), (2,  'B02', 'A4',  0.875, 273), (3,  'B03', 'A4',  0.875, 273),
-  (4,  'B04', 'A4',  0.875, 273), (5,  'B05', 'A4',  0.875, 273), (6,  'B06', 'A4',  0.875, 273),
-  (7,  'B07', 'A4',  0.875, 273), (8,  'B08', 'A4',  0.875, 273),
-  (9,  'B09', '816', 0.750, 234), (10, 'B10', '816', 0.750, 234), (11, 'B11', '816', 0.750, 234),
-  (12, 'B12', '816', 0.750, 234)
-) as x(n, code, v, ha, trees)
-where not exists (select 1 from blocks);
-
-insert into irrigation_targets (effective_from, litres_per_tree, notes)
-values ('2017-01-01', 40, 'Initial daily irrigation target: 40 L/tree (124,800 L for 3,120 trees)')
+insert into crops (code, name, category) values
+  ('macadamia', 'Macadamia', 'nut'), ('pecan', 'Pecan', 'nut'), ('avocado', 'Avocado', 'subtropical'),
+  ('citrus', 'Citrus', 'citrus'), ('mango', 'Mango', 'subtropical'), ('litchi', 'Litchi', 'subtropical'),
+  ('banana', 'Banana', 'subtropical'), ('other', 'Other', null)
 on conflict do nothing;
 
--- Primary orchard irrigation meter (m³).  Supply meters (river, borehole,
--- dam transfers) are added separately and never mixed with this meter.
-insert into meters (name, kind, installed_on, initial_reading, is_primary, notes)
-select 'Main orchard irrigation meter', 'orchard_irrigation', '2017-01-01', 0, true,
-       'Main register shows m³; small dials show fractions of a m³'
-where not exists (select 1 from meters where kind = 'orchard_irrigation');
-
-insert into rain_gauges (name, location) values ('Main rain gauge', 'Farm yard') on conflict do nothing;
-
-insert into app_settings (key, value, description) values
-('alerts', '{
-   "enabled": {"missing_report": true, "opening_mismatch": true, "unusual_consumption": true,
-               "instruction_incomplete": true, "missing_photo": true, "open_problem": true, "unsynced": true},
-   "report_cutoff_hour": 18,
-   "opening_tolerance_m3": 0.5,
-   "unsynced_hours": 6,
-   "email": {"enabled": false, "recipients": [], "min_severity": "red", "quiet_start_hour": 20, "quiet_end_hour": 6}
- }', 'Alert switches and thresholds'),
-('rainfall', '{"effective_rainfall_pct": null, "approved_by": null, "approved_on": null,
-               "note": "Effective rainfall is not applied until management sets and approves a percentage."}',
- 'Effective rainfall configuration (management approval required)'),
-('irrigation_defaults', '{"blocks_simultaneous": 2, "minutes_per_block": 30}', 'Defaults for the operator screen')
-on conflict (key) do nothing;
-
--- Provisional historical records recovered from earlier discussions.
--- Loaded ONLY as pending import candidates — they are not part of the
--- permanent record until management has checked them against the original
--- WhatsApp messages and photographs and approved them.
-insert into import_batches (id, source_name, notes)
-values ('00000000-0000-0000-0000-000000002026', 'Provisional readings from earlier irrigation discussions',
-        'Starting list supplied by management. Verify each against the WhatsApp export before approval.')
+insert into subscription_plans (code, name, max_farms, max_employees, monthly_price_zar) values
+  ('founder', 'Founder (first farm, no charge)', null, null, 0)
 on conflict do nothing;
 
-insert into import_candidates (batch_id, kind, farm_date, opening_reading, closing_reading, minutes_per_block,
-                               blocks_count, confidence, issues, source_ref)
-select '00000000-0000-0000-0000-000000002026', 'irrigation', d::date, o, c, m, null, 'unverified',
-       array_remove(array[
-         'Provisional – verify against original message and photo',
-         case when m is null then 'Minutes per block unconfirmed' end,
-         case when d is null then 'Date must be confirmed' end,
-         'Number of blocks irrigated not stated'], null),
-       'Management provisional list (Nov 2026)'
-from (values
-  ('2026-01-29', 8486, 8619, null), ('2026-01-30', 8619, 8754, null),
-  ('2026-09-03', 14800, 15001, 60), ('2026-09-04', 15001, 15142, 40),
-  ('2026-09-21', 16176, 16315, null), ('2026-10-06', 16887, 17022, 40),
-  ('2026-10-12', 17494, 17608, 40), ('2026-10-13', 17608, 17729, 40),
-  ('2026-10-14', 17729, 17840, 40), ('2026-10-22', 19034, 19198, 60),
-  ('2026-11-06', 19926, 20056, 45), ('2026-11-19', 20730, 20819, 30),
-  (null,         19809, 19926, 40)
-) as x(d, o, c, m)
-where not exists (select 1 from import_candidates where batch_id = '00000000-0000-0000-0000-000000002026');
+-- ---------------------------------------------------------------------
+-- Statutory rules — South Africa (effective-dated; history never changes)
+-- 'verified' = checked against an official source when entered.
+-- ---------------------------------------------------------------------
+insert into statutory_rules (country, key, effective_from, value, source, verified, notes) values
+('ZA', 'minimum_wage', '2025-03-01', '{"hourly": 28.79}', 'National Minimum Wage Act; gov.za', true, null),
+('ZA', 'minimum_wage', '2026-03-01', '{"hourly": 30.23}', 'Minister of Employment and Labour, 3 Feb 2026 (gov.za / SAnews)', true, 'Applies to farm workers'),
+('ZA', 'uif', '2021-06-01', '{"employee_rate": 0.01, "employer_rate": 0.01, "monthly_ceiling": 17712}', 'UIF Contributions Act; SARS', true,
+   'Ceiling unchanged since 1 June 2021 (confirmed for 2026)'),
+('ZA', 'sdl', '2000-04-01', '{"rate": 0.01, "annual_payroll_threshold": 500000}', 'Skills Development Levies Act', false,
+   'Employers with annual payroll ≤ R500,000 are exempt. Verify with SARS.'),
+('ZA', 'paye', '2025-03-01', '{"tax_year": "2025/26",
+   "brackets": [[0, 237100, 0, 0.18], [237101, 370500, 42678, 0.26], [370501, 512800, 77362, 0.31], [512801, 673000, 121475, 0.36],
+                [673001, 857900, 179147, 0.39], [857901, 1817000, 251258, 0.41], [1817001, null, 644489, 0.45]],
+   "rebates": {"primary": 17235, "secondary": 9444, "tertiary": 3145},
+   "periods_per_year": {"daily": 365, "weekly": 52, "fortnightly": 26, "monthly": 12}}', 'SARS 2025/26 tables', false, 'Verify against SARS'),
+('ZA', 'paye', '2026-03-01', '{"tax_year": "2026/27",
+   "brackets": [[0, 245100, 0, 0.18], [245101, 383100, 44118, 0.26], [383101, 530200, 79998, 0.31], [530201, 695800, 125599, 0.36],
+                [695801, 887000, 185215, 0.39], [887001, 1878600, 259783, 0.41], [1878601, null, 666339, 0.45]],
+   "rebates": {"primary": 17820, "secondary": 9765, "tertiary": 3249},
+   "periods_per_year": {"daily": 365, "weekly": 52, "fortnightly": 26, "monthly": 12}}',
+   'Published 2026/27 figures (secondary sources): R245,100 / R383,100 / R887,000 (base R259,783) / R1,878,600 and rebates; the R530,200 and R695,800 cut-offs are the values consistent with the published R259,783 base',
+   false, 'MUST be verified against the official SARS 2026/27 tables before paying salaries'),
+('ZA', 'working_time', '2019-01-01', '{"ordinary_week_hours": 45, "ordinary_day_hours_5day": 9, "ordinary_day_hours_6day": 8,
+   "overtime_multiplier": 1.5, "overtime_max_week": 10, "overtime_max_day": 3,
+   "sunday_multiplier": 2.0, "sunday_multiplier_if_ordinary": 1.5, "public_holiday_multiplier": 2.0,
+   "min_paid_hours_per_day": 4, "night_start": "18:00", "night_end": "06:00", "night_allowance_per_hour": 0,
+   "meal_interval_after_hours": 5, "meal_interval_minutes": 60}',
+   'Basic Conditions of Employment Act ss 9–18 and s 9A (minimum 4 hours paid per day worked)', false,
+   'Check farm-sector rules / collective agreements (e.g. overtime limits) and set the night-work allowance'),
+('ZA', 'leave', '2019-01-01', '{"annual_days_5day": 15, "annual_days_6day": 18, "annual_alt_days_worked_per_day": 17,
+   "sick_days_cycle_5day": 30, "sick_days_cycle_6day": 36, "sick_cycle_months": 36, "sick_first6m_days_worked_per_day": 26,
+   "family_responsibility_days": 3, "family_min_months": 4, "family_min_days_per_week": 4}', 'BCEA ss 20–27', false, null)
+on conflict do nothing;
+
+insert into public_holidays (country, farm_id, holiday, name) values
+('ZA', null, '2026-01-01', 'New Year''s Day'), ('ZA', null, '2026-03-21', 'Human Rights Day'), ('ZA', null, '2026-04-03', 'Good Friday'),
+('ZA', null, '2026-04-06', 'Family Day'), ('ZA', null, '2026-04-27', 'Freedom Day'), ('ZA', null, '2026-05-01', 'Workers'' Day'),
+('ZA', null, '2026-06-16', 'Youth Day'), ('ZA', null, '2026-08-10', 'Women''s Day (observed)'), ('ZA', null, '2026-09-24', 'Heritage Day'),
+('ZA', null, '2026-12-16', 'Day of Reconciliation'), ('ZA', null, '2026-12-25', 'Christmas Day'), ('ZA', null, '2026-12-26', 'Day of Goodwill'),
+('ZA', null, '2027-01-01', 'New Year''s Day'), ('ZA', null, '2027-03-22', 'Human Rights Day (observed)'), ('ZA', null, '2027-03-26', 'Good Friday'),
+('ZA', null, '2027-03-29', 'Family Day'), ('ZA', null, '2027-04-27', 'Freedom Day'), ('ZA', null, '2027-05-01', 'Workers'' Day'),
+('ZA', null, '2027-06-16', 'Youth Day'), ('ZA', null, '2027-08-09', 'Women''s Day'), ('ZA', null, '2027-09-24', 'Heritage Day'),
+('ZA', null, '2027-12-16', 'Day of Reconciliation'), ('ZA', null, '2027-12-25', 'Christmas Day'), ('ZA', null, '2027-12-27', 'Day of Goodwill (observed)')
+on conflict do nothing;
+
+-- ---------------------------------------------------------------------
+-- First registered farm: Farm Kolenbrander
+-- ---------------------------------------------------------------------
+insert into organisations (id, name, plan_code) values ('0f360000-0000-4000-8000-000000000001', 'Kolenbrander', 'founder') on conflict do nothing;
+
+insert into farms (id, organisation_id, name, location, primary_crop_id, year_established, employer_name)
+values ('0f360000-0000-4000-8000-00000000f001', '0f360000-0000-4000-8000-000000000001', 'Farm Kolenbrander',
+        'Mbombela, Mpumalanga, South Africa', (select id from crops where code = 'macadamia'), 2017, 'Farm Kolenbrander')
+on conflict do nothing;
+
+do $$
+declare f uuid := '0f360000-0000-4000-8000-00000000f001'; o uuid := gen_random_uuid();
+begin
+  if exists (select 1 from blocks where farm_id = f) then return; end if;
+  perform seed_farm_defaults(f);
+  insert into varieties (farm_id, crop_id, code, name) values
+    (f, (select id from crops where code = 'macadamia'), 'A4', 'A4'), (f, (select id from crops where code = 'macadamia'), '816', '816');
+  insert into orchards (id, farm_id, name, crop_id, year_planted, tree_spacing, irrigation_system)
+  values (o, f, 'Macadamia orchard', (select id from crops where code = 'macadamia'), 2017, '4 m × 8 m', 'Micro-sprinklers / misters');
+  -- 12 blocks. PLACEHOLDER split adding up to the confirmed totals (10 ha, 3,120 trees; A4 7 ha / 816 3 ha).
+  -- Replace with the real per-block figures in Farm settings → Blocks.
+  insert into blocks (farm_id, orchard_id, block_code, name, variety_id, hectares, trees, sort_order, effective_from)
+  select f, o, code, 'Block ' || n, (select id from varieties where farm_id = f and code = v), ha, trees, n, '2017-01-01'
+  from (values (1,'B01','A4',0.875,273),(2,'B02','A4',0.875,273),(3,'B03','A4',0.875,273),(4,'B04','A4',0.875,273),
+               (5,'B05','A4',0.875,273),(6,'B06','A4',0.875,273),(7,'B07','A4',0.875,273),(8,'B08','A4',0.875,273),
+               (9,'B09','816',0.750,234),(10,'B10','816',0.750,234),(11,'B11','816',0.750,234),(12,'B12','816',0.750,234)) x(n, code, v, ha, trees);
+  insert into irrigation_targets (farm_id, effective_from, litres_per_tree, notes)
+  values (f, '2017-01-01', 40, 'Initial daily irrigation target: 40 L/tree (124,800 L for 3,120 trees)');
+  insert into meters (farm_id, name, kind, installed_on, initial_reading, is_primary, notes)
+  values (f, 'Main orchard irrigation meter', 'orchard_irrigation', '2017-01-01', 0, true, 'Main register shows m³; small dials show fractions of a m³');
+  insert into rain_gauges (farm_id, name, location) values (f, 'Main rain gauge', 'Farm yard');
+  insert into activities (farm_id, code, name) values
+    (f,'irrigation','Irrigation'),(f,'fertiliser','Fertiliser application'),(f,'foliar_spray','Foliar spraying'),
+    (f,'chemical_spray','Chemical spraying'),(f,'weed_control','Weed control'),(f,'harvesting','Harvesting'),
+    (f,'orchard_maintenance','Orchard maintenance'),(f,'pump_maintenance','Pump maintenance'),(f,'dam_maintenance','Dam maintenance'),
+    (f,'general','General farm work');
+
+  -- Provisional historical readings: PENDING review only (not permanent records).
+  insert into import_batches (id, farm_id, source_name, notes) values ('00000000-0000-0000-0000-000000002026', f,
+    'Provisional readings from earlier irrigation discussions', 'Verify each against the WhatsApp export before approval.');
+  insert into import_candidates (farm_id, batch_id, kind, farm_date, opening_reading, closing_reading, minutes_per_block, confidence, issues, source_ref)
+  select f, '00000000-0000-0000-0000-000000002026', 'irrigation', d::date, o2, c, m, 'unverified',
+         array_remove(array['Provisional – verify against original message and photo',
+           case when m is null then 'Minutes per block unconfirmed' end, case when d is null then 'Date must be confirmed' end,
+           'Number of blocks irrigated not stated'], null), 'Management provisional list (Nov 2026)'
+  from (values ('2026-01-29', 8486, 8619, null), ('2026-01-30', 8619, 8754, null), ('2026-09-03', 14800, 15001, 60), ('2026-09-04', 15001, 15142, 40),
+               ('2026-09-21', 16176, 16315, null), ('2026-10-06', 16887, 17022, 40), ('2026-10-12', 17494, 17608, 40), ('2026-10-13', 17608, 17729, 40),
+               ('2026-10-14', 17729, 17840, 40), ('2026-10-22', 19034, 19198, 60), ('2026-11-06', 19926, 20056, 45), ('2026-11-19', 20730, 20819, 30),
+               (null, 19809, 19926, 40)) x(d, o2, c, m);
+end $$;

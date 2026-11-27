@@ -1,17 +1,23 @@
 import type {
+  Activity, AttendanceCorrection, AttendanceException, AttendanceSession, BankDetails, Employee, EmployeeConfidential, EmployeeTerms,
+  LeaveAdjustment, LeaveRequest, Member, Membership, PayrollItem, PayrollLineRow, PayrollRun, PayrollStatus, StatutoryRule, TaskAllocation,
   Alert, AuditEntry, Block, DailyReport, DeviceStatus, FarmConfig, ImportCandidate, ImportMessage, Instruction,
   InstructionAck, Meter, MeterReading, Problem, Profile, Rainfall, Session, Target,
 } from './types';
 
 export interface SessionPayload {
-  id: string; farm_date?: string; meter_id?: string; instruction_id?: string | null; started_at?: string;
+  id: string; farm_id?: string; farm_date?: string; meter_id?: string; instruction_id?: string | null; started_at?: string;
   opening_reading?: number; opening_photo_path?: string | null; opening_matches_previous?: boolean | null;
   blocks_simultaneous?: number; comments?: string | null; device_id?: string;
   closing_reading?: number; closing_photo_path?: string | null; ended_at?: string; interruption_minutes?: number;
   blocks?: { block_code: string; planned_minutes?: number | null; actual_minutes?: number | null; completed?: boolean }[];
 }
+export interface AttendancePayload {
+  action: 'clock_in' | 'clock_out'; id: string; farm_id?: string; employee_id?: string; at: string; photo_path?: string | null;
+  unpaid_break_minutes?: number; paid_break_minutes?: number; comments?: string | null; device_id?: string; lat?: number | null; lng?: number | null;
+}
 export interface ReportPayload {
-  id: string; farm_date: string; no_irrigation?: boolean; no_irrigation_reason?: string | null;
+  id: string; farm_id?: string; farm_date: string; no_irrigation?: boolean; no_irrigation_reason?: string | null;
   no_irrigation_note?: string | null; comments?: string | null; submitted_at?: string;
 }
 
@@ -20,6 +26,13 @@ export class PermanentError extends Error { permanent = true as const }
 
 export interface Api {
   readonly mode: 'supabase' | 'demo';
+  // farms (multi-tenant)
+  myFarms(): Promise<Membership[]>;
+  setFarm(id: string): void;
+  farmId(): string;
+  createFarm(name: string, cropCode: string, location: string): Promise<string>;
+  listMembers(): Promise<Member[]>;
+  updateMember(userId: string, changes: Partial<Member>): Promise<void>;
   // auth
   signIn(email: string, password: string): Promise<void>;
   signOut(): Promise<void>;
@@ -62,7 +75,7 @@ export interface Api {
   listAudit(limit?: number): Promise<AuditEntry[]>;
   listProfiles(): Promise<Profile[]>;
   updateProfile(id: string, changes: Partial<Profile>): Promise<void>;
-  createUser(email: string, password: string, fullName: string, role: Profile['role']): Promise<void>;
+  createUser(email: string, password: string, fullName: string, role: import('./types').FarmRole, canViewPay: boolean): Promise<void>;
   deviceStatuses(): Promise<DeviceStatus[]>;
   heartbeat(s: Omit<DeviceStatus, 'user_id' | 'last_sync_at'>): Promise<void>;
   // historical import
@@ -79,4 +92,39 @@ export interface Api {
   addMeterReading(r: MeterReading): Promise<void>;
   // export
   exportAll(): Promise<Record<string, unknown[]>>;
+  // HR, attendance & payroll
+  listEmployees(): Promise<Employee[]>;
+  saveEmployee(e: Employee): Promise<void>;
+  getConfidential(employeeId: string): Promise<EmployeeConfidential | null>;
+  saveConfidential(c: EmployeeConfidential): Promise<void>;
+  listTerms(): Promise<EmployeeTerms[]>;
+  addTerms(t: EmployeeTerms): Promise<void>;
+  listAttendance(from: string, to: string): Promise<AttendanceSession[]>;
+  submitAttendance(p: AttendancePayload): Promise<void>;
+  correctAttendance(sessionId: string | null, employeeId: string, changes: Record<string, unknown>, reason: string): Promise<void>;
+  listCorrections(): Promise<AttendanceCorrection[]>;
+  requestCorrection(c: Omit<AttendanceCorrection, 'status' | 'requested_at'>): Promise<void>;
+  decideCorrection(id: string, approve: boolean, note: string): Promise<void>;
+  listExceptions(from: string, to: string): Promise<AttendanceException[]>;
+  addException(x: Omit<AttendanceException, 'status'>): Promise<void>;
+  decideException(id: string, approve: boolean): Promise<void>;
+  listActivities(): Promise<Activity[]>;
+  saveActivity(a: Partial<Activity> & { code: string; name: string }): Promise<void>;
+  listAllocations(from: string, to: string): Promise<TaskAllocation[]>;
+  addAllocation(a: TaskAllocation): Promise<void>;
+  listLeave(): Promise<LeaveRequest[]>;
+  addLeave(l: Omit<LeaveRequest, 'status'>): Promise<void>;
+  decideLeave(id: string, approve: boolean): Promise<void>;
+  listLeaveAdjustments(): Promise<LeaveAdjustment[]>;
+  addLeaveAdjustment(a: LeaveAdjustment): Promise<void>;
+  listItems(): Promise<PayrollItem[]>;
+  addItem(i: PayrollItem): Promise<void>;
+  listStatutoryRules(): Promise<StatutoryRule[]>;
+  listHolidays(): Promise<{ date: string; name: string }[]>;
+  listPayrollRuns(): Promise<PayrollRun[]>;
+  listPayrollLines(runId?: string): Promise<PayrollLineRow[]>;
+  savePayrollRun(p: { id?: string; name?: string; frequency?: string; period_start?: string; period_end?: string; employee_filter?: string; totals: Record<string, number>; engine_version: string; issues_count: number; notes?: string | null; lines: Omit<PayrollLineRow, 'run_id'>[] }): Promise<string>;
+  setPayrollStatus(runId: string, status: PayrollStatus, reference?: string | null, proofPath?: string | null): Promise<void>;
+  bankDetails(purpose: string): Promise<BankDetails[]>;
+  assistant(messages: unknown[]): Promise<{ content: any[]; stop_reason: string }>;
 }

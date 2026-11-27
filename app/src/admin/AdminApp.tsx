@@ -11,6 +11,9 @@ import { InstructionsPage, ProblemsPage, RainfallPage } from './Manage';
 import { ReportsPage } from './Reports';
 import { ImportPage } from './Import';
 import { AuditPage, SettingsPage, UsersPage, WaterSourcesPage } from './Settings';
+import { AttendancePage, EmployeesPage, LeavePage, PeopleDashboard } from './People';
+import { LabourCostPage, PayrollPage } from './Payroll';
+import { AssistantPage } from './Assistant';
 
 export interface FarmData { sessions: Session[]; reports: DailyReport[]; rain: Rainfall[]; instructions: Instruction[]; problems: Problem[] }
 
@@ -31,6 +34,7 @@ export function AdminRoutes() {
   return (
     <div className="admin-shell">
       <nav className="sidenav">
+        <div className="section">Irrigation</div>
         <NavLink end to="/admin">Dashboard {n > 0 && <span className="badge red">{n}</span>}</NavLink>
         <NavLink to="/admin/records">Irrigation history</NavLink>
         <NavLink to="/admin/instructions">Instructions</NavLink>
@@ -39,8 +43,17 @@ export function AdminRoutes() {
         <NavLink to="/admin/reports">Reports & export</NavLink>
         <NavLink to="/admin/import">WhatsApp import</NavLink>
         <NavLink to="/admin/water">Water sources</NavLink>
+        <div className="section">People & payroll</div>
+        <NavLink to="/admin/people">People dashboard</NavLink>
+        <NavLink to="/admin/employees">Employees</NavLink>
+        <NavLink to="/admin/attendance">Attendance</NavLink>
+        <NavLink to="/admin/leave">Leave</NavLink>
+        <NavLink to="/admin/payroll">Payroll</NavLink>
+        <NavLink to="/admin/labour">Labour cost</NavLink>
+        <NavLink to="/admin/assistant">AI assistant</NavLink>
+        <div className="section">Farm</div>
         <NavLink to="/admin/settings">Farm settings</NavLink>
-        <NavLink to="/admin/users">Users</NavLink>
+        <NavLink to="/admin/users">Team & access</NavLink>
         <NavLink to="/admin/audit">Audit trail</NavLink>
       </nav>
       <main className="main">
@@ -56,6 +69,13 @@ export function AdminRoutes() {
           <Route path="settings" element={<SettingsPage />} />
           <Route path="users" element={<UsersPage />} />
           <Route path="audit" element={<AuditPage />} />
+          <Route path="people" element={<PeopleDashboard />} />
+          <Route path="employees" element={<EmployeesPage />} />
+          <Route path="attendance" element={<AttendancePage />} />
+          <Route path="leave" element={<LeavePage />} />
+          <Route path="payroll" element={<PayrollPage />} />
+          <Route path="labour" element={<LabourCostPage />} />
+          <Route path="assistant" element={<AssistantPage />} />
         </Routes>
       </main>
     </div>
@@ -101,7 +121,7 @@ function Dashboard({ alerts }: { alerts: { code: string; severity: string; farm_
   return (
     <>
       <div className="row between mb">
-        <div><h1 style={{ marginBottom: 0 }}>{fmtDateLong(date)}</h1><div className="muted">{config.farm.name} · Irrigation</div></div>
+        <div><h1 style={{ marginBottom: 0 }}>{fmtDateLong(date)}</h1><div className="muted">FM360 · {config.farm.name} · Irrigation</div></div>
         <div className="row no-print">
           <button className="btn secondary small" onClick={() => setDate(addDays(date, -1))}>◀</button>
           <input type="date" value={date} max={today} onChange={(e) => e.target.value && setDate(e.target.value)} style={{ width: 160 }} />

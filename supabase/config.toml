@@ -1,5 +1,5 @@
 # Supabase CLI project configuration (used by `supabase link` / `supabase db push`).
-project_id = "kolenbrander-farm-management"
+project_id = "fm360"
 
 [auth]
 site_url = "http://localhost:5173"
@@ -8,3 +8,6 @@ enable_signup = false
 
 [functions.daily-alerts]
 verify_jwt = false   # protected by the CRON_SECRET header instead
+
+[functions.purge-photos]
+verify_jwt = false   # protected by the CRON_SECRET header

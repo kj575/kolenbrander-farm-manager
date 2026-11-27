@@ -1,4 +1,6 @@
-# Deployment guide — Kolenbrander Farm Management
+# Deployment guide — FM360 (Farm Manager 360)
+
+*Complete Control. From Soil to Harvest.*
 
 This takes about 45–60 minutes the first time. You need a computer with a web
 browser. Everything is created in **your own** accounts, so you own the code,
@@ -17,7 +19,7 @@ the database, the photos and the hosting.
 ## Step 1 — Create the Supabase project
 
 1. Go to <https://supabase.com>, sign up, and create an **organisation** in your name.
-2. **New project** → name `kolenbrander-farm` → choose a strong database password
+2. **New project** → name `fm360` → choose a strong database password
    (save it in a password manager) → region **South Africa (Cape Town)** if offered,
    otherwise **Europe (Frankfurt/London)**.
 3. Upgrade the organisation to the **Pro plan** (see costs below). The free plan
@@ -29,11 +31,12 @@ Option A (no software to install):
 
 1. In Supabase open **SQL Editor → New query**.
 2. Copy and run, **in this order**, the full contents of:
-   1. `supabase/migrations/20261127000001_core_schema.sql`
-   2. `supabase/migrations/20261127000002_security_rpc_alerts.sql`
-   3. `supabase/migrations/20261127000003_notifications.sql`
-   4. `supabase/seed.sql` (farm details, 12 blocks, 40 L/tree target, the main meter,
-      and the provisional historical readings as *pending* import records)
+   1. `supabase/migrations/20261127000001_platform_and_irrigation.sql` (multi-farm platform + irrigation)
+   2. `supabase/migrations/20261127000002_security_rpc_alerts.sql` (security rules, alerts, photo storage)
+   3. `supabase/migrations/20261127000003_hr_attendance_payroll.sql` (time & attendance, leave, payroll)
+   4. `supabase/seed.sql` — crops, South African statutory rules (minimum wage, UIF, SDL, PAYE, BCEA),
+      public holidays, and **Farm Kolenbrander** as the first registered farm (12 blocks, 40 L/tree,
+      main meter, activities, and the provisional historical readings as *pending* import records)
 
 Option B (Supabase CLI): `supabase link --project-ref <ref>` then `supabase db push`
 and run `supabase/seed.sql` in the SQL editor.
@@ -48,11 +51,15 @@ and run `supabase/seed.sql` in the SQL editor.
    turn **off** "Allow new users to sign up". (Users are created by you in the app.)
 2. **Authentication → Users → Add user → Create new user**: your email + a strong
    password, tick *Auto confirm*.
-3. Make yourself administrator — SQL Editor:
+3. Make yourself the **owner of Farm Kolenbrander** (with pay access) and allow yourself to register
+   further farms — SQL Editor:
    ```sql
-   update profiles set role = 'admin', active = true, full_name = 'Your Name'
-   where id = (select id from auth.users where email = 'you@example.com');
+   update profiles set full_name = 'Your Name', can_create_farms = true
+    where id = (select id from auth.users where email = 'you@example.com');
+   insert into farm_members (farm_id, user_id, role, can_view_pay)
+   select '0f360000-0000-4000-8000-00000000f001', id, 'owner', true from auth.users where email = 'you@example.com';
    ```
+   Everyone else (Levy, managers) is then added from the app under **Team & access**.
 
 ## Step 4 — Deploy the server functions
 
@@ -61,16 +68,18 @@ Install the Supabase CLI (<https://supabase.com/docs/guides/cli>), then from the
 ```bash
 supabase login
 supabase link --project-ref <your-project-ref>
-supabase functions deploy admin-users      # lets you create Levy's login from the app
+supabase functions deploy admin-users      # add people to a farm (Team & access)
+supabase functions deploy assistant        # FM360 AI assistant (payroll/attendance questions)
 supabase functions deploy read-meter       # optional: AI meter-photo reading for imports
-supabase functions deploy daily-alerts     # optional: alert emails
+supabase functions deploy daily-alerts     # optional: alert emails (all farms)
+supabase functions deploy purge-photos     # POPIA: deletes attendance photos after the retention period
 ```
 
 Optional secrets (Supabase → **Edge Functions → Secrets**, or `supabase secrets set NAME=value`):
 
 | Secret | Needed for |
 |---|---|
-| `ANTHROPIC_API_KEY` | Meter-photo reading (from <https://console.anthropic.com>) |
+| `ANTHROPIC_API_KEY` | AI assistant and meter-photo reading (from <https://console.anthropic.com>) |
 | `RESEND_API_KEY`, `ALERT_FROM_EMAIL` | Alert emails (verify your sending domain in Resend) |
 | `CRON_SECRET` | Any long random text; protects the alert job |
 
@@ -84,6 +93,17 @@ extensions first under Database → Extensions):
 select cron.schedule('irrigation-alerts', '5 * * * *', $$
   select net.http_post(
     url := 'https://<your-project-ref>.supabase.co/functions/v1/daily-alerts',
+    headers := '{"x-cron-secret": "<your CRON_SECRET>", "Content-Type": "application/json"}'::jsonb,
+    body := '{}'::jsonb)
+$$);
+```
+
+Schedule the photo-retention job the same way, once a day:
+
+```sql
+select cron.schedule('attendance-photo-retention', '40 2 * * *', $$
+  select net.http_post(
+    url := 'https://<your-project-ref>.supabase.co/functions/v1/purge-photos',
     headers := '{"x-cron-secret": "<your CRON_SECRET>", "Content-Type": "application/json"}'::jsonb,
     body := '{}'::jsonb)
 $$);
@@ -114,14 +134,18 @@ data only in that browser) — useful for trying it out.
 
 ## Step 6 — Create Levy's login and install on his phone
 
-1. Sign in to the app → **Users → Add user**: name *Levy*, an email (any address
-   you control works, e.g. `levy@yourfarm.co.za`), a password, role **Operator**.
-2. On Levy's phone, open the app address in **Chrome** (Android) or **Safari** (iPhone),
+1. Sign in to the app → **Team & access → Add a person**: name *Levy*, an email (any address
+   you control works, e.g. `levy@yourfarm.co.za`), a password, role **Supervisor**
+   (leave *pay access* off — he captures attendance but does not see wages).
+2. **People → Employees → Register employee** for every worker (Levy included): name,
+   employee number, profile photo, working days, then **Pay & terms** (hourly rate or salary)
+   and **ID, tax & bank**. Employees do not need smartphones.
+3. On Levy's phone, open the app address in **Chrome** (Android) or **Safari** (iPhone),
    sign in once **with signal**, then:
    - Android: menu ⋮ → **Add to Home screen / Install app**.
    - iPhone: Share □↑ → **Add to Home Screen**.
-3. Open it from the home-screen icon once more while online so it saves itself for offline use.
-4. Give Levy `docs/LEVY_GUIDE.md` (print it).
+4. Open it from the home-screen icon once more while online so it saves itself for offline use.
+5. Allow the camera when asked (attendance photos), and give Levy `docs/LEVY_GUIDE.md` (print it).
 
 ## Step 7 — Backups
 
@@ -151,8 +175,9 @@ pages before signing up. Rand amounts assume roughly R18 per US$.
 | GitHub | Free | Private repository + the nightly backup workflow (a few minutes/month). |
 | Resend (alert emails) | Free | Up to 3,000 emails/month. |
 | Anthropic API (photo reading) | ≈ US$0.01–0.02 per photo | Only when you press *Read with AI* during imports. Reading 2,000 historical photos ≈ US$20–40 once. |
+| Anthropic API (AI assistant) | ≈ US$0.05–0.20 per question | Depends on how many records a question needs. 100 questions a month ≈ R100–350. |
 | Own domain (optional) | ≈ R15–25 | ~R150–250 per year for a `.co.za`. |
-| **Total** | **≈ R450–500 / month** | Mostly the Supabase Pro plan. |
+| **Total** | **≈ R450–600 / month** | Mostly the Supabase Pro plan; the rest depends on assistant use. Adding more farms does not change the Supabase plan for a long time (8 GB database, 100 GB photos). |
 
 The free Supabase plan (US$0) works technically for testing, but it pauses after
 7 days without activity and has no backups, so don't keep your only copy of the
@@ -163,5 +188,7 @@ records there.
 - Create the Supabase, Cloudflare (and optionally Resend / Anthropic) accounts and enter payment details.
 - Run the SQL in Step 2 and the CLI commands in Step 4.
 - Enter the real per-block tree counts and hectares.
-- Create Levy's login and install the app on his phone.
+- Create Levy's login, register the employees with their pay terms and bank details, and install the app on Levy's phone.
+- Verify the 2026/27 PAYE table against SARS (Farm settings → Statutory rules shows it as "verify"), and run the first payroll in parallel with an established South African payroll system before paying from FM360 figures.
+- Complete the POPIA steps in `docs/PAYROLL_AND_POPIA.md` (privacy notice to employees, information officer).
 - Add the backup secrets in GitHub (Settings → Secrets and variables → Actions).

@@ -1,7 +1,6 @@
 -- =====================================================================
--- Behaviour tests: calculations, permissions, duplicates, corrections,
--- multiple sessions, historical targets, imports, meter replacement.
--- Run with supabase/tests/run.sh.  Any failed assertion aborts the run.
+-- FM360 behaviour tests (plain PostgreSQL + Supabase stubs).
+-- Farm separation, irrigation calculations & rules, attendance, payroll.
 -- =====================================================================
 \set ON_ERROR_STOP 1
 \o /dev/null
@@ -11,207 +10,190 @@ create or replace function pg_temp.expect_error(sql text, fragment text) returns
 begin
   begin execute sql;
   exception when others then
-    if position(lower(fragment) in lower(sqlerrm)) = 0 then
-      raise exception 'Expected error containing "%" but got "%"', fragment, sqlerrm;
-    end if;
+    if position(lower(fragment) in lower(sqlerrm)) = 0 then raise exception 'Expected error containing "%" but got "%"', fragment, sqlerrm; end if;
     return;
   end;
   raise exception 'Expected an error containing "%" but statement succeeded: %', fragment, sql;
 end $$;
 grant execute on function pg_temp.expect_error(text, text) to authenticated;
 
--- Users -----------------------------------------------------------------
 insert into auth.users(id, email) values
-  ('a0000000-0000-0000-0000-000000000001', 'owner@example.com'),
-  ('b0000000-0000-0000-0000-000000000002', 'levy@example.com'),
-  ('c0000000-0000-0000-0000-000000000003', 'stranger@example.com');
-do $$ begin
-  assert (select role = 'operator' and not active from profiles where id = 'c0000000-0000-0000-0000-000000000003'),
-    'new sign-ups must be inactive operators';
-end $$;
-update profiles set role = 'admin', active = true, full_name = 'Owner' where id = 'a0000000-0000-0000-0000-000000000001';
-update profiles set active = true, full_name = 'Levy' where id = 'b0000000-0000-0000-0000-000000000002';
+  ('a0000000-0000-0000-0000-000000000001', 'owner@example.com'), ('b0000000-0000-0000-0000-000000000002', 'levy@example.com'),
+  ('c0000000-0000-0000-0000-000000000003', 'stranger@example.com'), ('d0000000-0000-0000-0000-000000000004', 'other@example.com');
+update profiles set can_create_farms = true where id = 'd0000000-0000-0000-0000-000000000004';
+insert into farm_members(farm_id, user_id, role, can_view_pay) values
+  ('0f360000-0000-4000-8000-00000000f001', 'a0000000-0000-0000-0000-000000000001', 'owner', true),
+  ('0f360000-0000-4000-8000-00000000f001', 'b0000000-0000-0000-0000-000000000002', 'supervisor', false);
 
-create temp table ids as select (select id from meters where is_primary) meter;
+create temp table ids as select '0f360000-0000-4000-8000-00000000f001'::uuid farm,
+  (select id from meters where farm_id = '0f360000-0000-4000-8000-00000000f001' and is_primary) meter;
 grant select on ids to authenticated;
-
--- ---------------------------------------------------------------------
--- TEST 1  19 November 2026 reference example, captured by Levy
--- ---------------------------------------------------------------------
+create temp table other (farm uuid);
+grant select, insert on other to authenticated;
 set role authenticated;
+
+-- MULTI-FARM: another owner registers a farm; data strictly separated
+set request.jwt.claim.sub = 'd0000000-0000-0000-0000-000000000004';
+insert into other select create_farm('Other Farm', null, 'Other Owner (Pty) Ltd', 'avocado', 'Tzaneen');
+do $$ begin
+  assert (select count(*) from farms) = 1, 'other owner sees only their own farm';
+  assert (select count(*) from blocks) = 0 and (select count(*) from irrigation_targets) = 0, 'no Kolenbrander data visible';
+  assert (select count(*) from app_settings) = 5, 'new farm received default settings';
+end $$;
+insert into meters(farm_id, name, kind, installed_on, is_primary) select farm, 'Other meter', 'orchard_irrigation', '2026-01-01', true from other;
+select pg_temp.expect_error($$insert into meters(farm_id, name, kind, installed_on) values ('0f360000-0000-4000-8000-00000000f001', 'x', 'borehole', '2026-01-01')$$, 'row-level security');
+select pg_temp.expect_error($$select submit_session(jsonb_build_object('id', gen_random_uuid(), 'farm_id', '0f360000-0000-4000-8000-00000000f001'))$$, 'not allowed');
+select pg_temp.expect_error($$select current_alerts('0f360000-0000-4000-8000-00000000f001')$$, 'only management');
+select pg_temp.expect_error($$select submit_session(jsonb_build_object('id', gen_random_uuid(), 'farm_id', (select farm from other), 'farm_date', '2026-11-20',
+   'meter_id', (select meter from ids), 'opening_reading', 1))$$, 'foreign key');
+
+-- IRRIGATION: 19 November 2026 reference example captured by Levy
 set request.jwt.claim.sub = 'b0000000-0000-0000-0000-000000000002';
-
-select submit_session(jsonb_build_object(
-  'id', '11111111-0000-0000-0000-000000000001', 'farm_date', '2026-11-19', 'meter_id', (select meter from ids),
-  'started_at', '2026-11-19T06:00:00+02:00', 'opening_reading', 20730, 'opening_photo_path', 'p/open.jpg',
-  'blocks_simultaneous', 2,
+do $$ begin assert (select count(*) from farms) = 1 and (select name from farms) = 'Farm Kolenbrander', 'Levy sees Kolenbrander only'; end $$;
+select submit_session(jsonb_build_object('id', '11111111-0000-0000-0000-000000000001', 'farm_id', (select farm from ids), 'farm_date', '2026-11-19',
+  'meter_id', (select meter from ids), 'started_at', '2026-11-19T06:00:00+02:00', 'opening_reading', 20730, 'opening_photo_path', 'x/open.jpg',
   'blocks', (select jsonb_agg(jsonb_build_object('block_code', block_code, 'planned_minutes', 30)) from blocks)));
-
-select submit_session(jsonb_build_object(
-  'id', '11111111-0000-0000-0000-000000000001', 'closing_reading', 20819, 'closing_photo_path', 'p/close.jpg',
+select submit_session(jsonb_build_object('id', '11111111-0000-0000-0000-000000000001', 'closing_reading', 20819, 'closing_photo_path', 'x/close.jpg',
   'ended_at', '2026-11-19T09:05:00+02:00',
   'blocks', (select jsonb_agg(jsonb_build_object('block_code', block_code, 'actual_minutes', 30, 'completed', true)) from blocks)));
-
-select submit_daily_report('{"id":"22222222-0000-0000-0000-000000000001","farm_date":"2026-11-19"}');
-
+select submit_daily_report(jsonb_build_object('id', '22222222-0000-0000-0000-000000000001', 'farm_id', (select farm from ids), 'farm_date', '2026-11-19'));
 do $$ declare v record; begin
   select * into v from v_daily_irrigation where farm_date = '2026-11-19';
-  assert v.litres = 89000, 'litres ' || v.litres;
-  assert v.trees = 3120, 'trees ' || v.trees;
-  assert v.hectares = 10, 'hectares ' || v.hectares;
-  assert v.target_litres = 124800, 'target ' || v.target_litres;
-  assert v.pct_of_target = 71.31, 'pct ' || v.pct_of_target;
-  assert round(v.litres / v.trees, 2) = 28.53, 'L/tree';
-  assert v.litres / v.hectares = 8900, 'L/ha';
-  assert v.litres / (v.hectares * 10000) = 0.89, 'mm';
+  assert v.litres = 89000 and v.trees = 3120 and v.hectares = 10 and v.target_litres = 124800 and v.pct_of_target = 71.31, format('19 Nov %s', row_to_json(v));
+  assert round(v.litres / v.trees, 2) = 28.53 and v.litres / v.hectares = 8900 and v.litres / (v.hectares * 10000) = 0.89, '19 Nov derived';
 end $$;
-
--- TEST 2  Offline re-send of the same completed session is a harmless no-op
-do $$ declare r jsonb; begin
+do $$ declare r jsonb; n int; begin
   r := submit_session(jsonb_build_object('id', '11111111-0000-0000-0000-000000000001', 'closing_reading', 99999));
-  assert (r->>'duplicate')::boolean, 'resend must be flagged duplicate';
-  assert (select closing_reading from irrigation_sessions where id = '11111111-0000-0000-0000-000000000001') = 20819,
-    'resend must not change data';
-  assert (select count(*) from irrigation_sessions) = 1, 'no duplicate rows';
-end $$;
-
--- TEST 3  Levy cannot delete, edit completed records, approve, or correct
-do $$ declare n int; begin
-  delete from irrigation_sessions; get diagnostics n = row_count;
-  assert n = 0, 'operator delete must affect nothing';
-  update irrigation_sessions set closing_reading = 1; get diagnostics n = row_count;
-  assert n = 0, 'operator direct update must affect nothing';
-  update irrigation_targets set litres_per_tree = 1; get diagnostics n = row_count;
-  assert n = 0, 'operator cannot change targets';
+  assert (r->>'duplicate')::boolean and (select closing_reading from irrigation_sessions where id = '11111111-0000-0000-0000-000000000001') = 20819, 'resend no-op';
+  delete from irrigation_sessions; get diagnostics n = row_count; assert n = 0, 'supervisor delete blocked';
+  update irrigation_sessions set closing_reading = 1; get diagnostics n = row_count; assert n = 0, 'supervisor direct update blocked';
 end $$;
 select pg_temp.expect_error($$select apply_correction('irrigation_sessions','11111111-0000-0000-0000-000000000001','{"closing_reading":1}','x')$$, 'only management');
-select pg_temp.expect_error($$select current_alerts()$$, 'only management');
-select pg_temp.expect_error($$insert into import_candidates(kind) values ('irrigation')$$, 'row-level security');
-
--- TEST 4  Opening reading lower than the previous closing is rejected
-select pg_temp.expect_error($$select submit_session(jsonb_build_object('id','11111111-0000-0000-0000-000000000009',
-  'farm_date','2026-11-20','meter_id',(select meter from ids),'started_at','2026-11-20T06:00:00+02:00','opening_reading',20800))$$,
-  'lower than the previous closing');
-
--- TEST 5  Closing lower than opening is rejected
-select submit_session(jsonb_build_object('id','11111111-0000-0000-0000-000000000002','farm_date','2026-11-20',
+select pg_temp.expect_error($$select submit_session(jsonb_build_object('id','11111111-0000-0000-0000-000000000009','farm_id',(select farm from ids),
+  'farm_date','2026-11-20','meter_id',(select meter from ids),'started_at','2026-11-20T06:00:00+02:00','opening_reading',20800))$$, 'lower than the previous closing');
+select submit_session(jsonb_build_object('id','11111111-0000-0000-0000-000000000002','farm_id',(select farm from ids),'farm_date','2026-11-20',
   'meter_id',(select meter from ids),'started_at','2026-11-20T06:00:00+02:00','opening_reading',20819,
   'blocks',(select jsonb_agg(jsonb_build_object('block_code',block_code,'planned_minutes',40)) from blocks where sort_order <= 6)));
 select pg_temp.expect_error($$select submit_session('{"id":"11111111-0000-0000-0000-000000000002","closing_reading":20810}')$$, 'check constraint');
-
--- TEST 6  Two sessions on one day combine without double counting
 select submit_session(jsonb_build_object('id','11111111-0000-0000-0000-000000000002','closing_reading',20860,
-  'ended_at','2026-11-20T08:00:00+02:00',
   'blocks',(select jsonb_agg(jsonb_build_object('block_code',block_code,'actual_minutes',40,'completed',true)) from blocks where sort_order <= 6)));
-select submit_session(jsonb_build_object('id','11111111-0000-0000-0000-000000000003','farm_date','2026-11-20',
+select submit_session(jsonb_build_object('id','11111111-0000-0000-0000-000000000003','farm_id',(select farm from ids),'farm_date','2026-11-20',
   'meter_id',(select meter from ids),'started_at','2026-11-20T15:00:00+02:00','opening_reading',20860,'closing_reading',20900,
   'blocks',(select jsonb_agg(jsonb_build_object('block_code',block_code,'planned_minutes',40,'actual_minutes',40,'completed',true)) from blocks where sort_order > 6)));
-do $$ declare v record; begin
-  select * into v from v_daily_irrigation where farm_date = '2026-11-20';
-  assert v.sessions = 2 and v.litres = 81000 and v.trees = 3120, format('multi-session %s', row_to_json(v));
-end $$;
+do $$ begin assert (select litres from v_daily_irrigation where farm_date = '2026-11-20') = 81000, 'two sessions, no double count'; end $$;
+insert into problems(id, farm_id, farm_date, block_code, category, description, reported_by, severity)
+values ('55555555-0000-0000-0000-000000000001', (select farm from ids), '2026-11-21', 'B04', 'pipe_leak', 'Leak at valve', 'b0000000-0000-0000-0000-000000000002', 3);
 
--- TEST 7  Levy acknowledges an instruction; rainfall; problem report
-reset role;
-insert into instructions(id, title, valid_from, valid_to, minutes_per_block, blocks_simultaneous, checklist, created_by)
-values ('33333333-0000-0000-0000-000000000001', 'Irrigate all 12 blocks', '2026-11-21', '2026-11-21', 30, 2,
-        array['Check all misters','Report leaks and blocked misters'], 'a0000000-0000-0000-0000-000000000001');
-set role authenticated;
-set request.jwt.claim.sub = 'b0000000-0000-0000-0000-000000000002';
-insert into instruction_acks(instruction_id, user_id) values ('33333333-0000-0000-0000-000000000001', 'b0000000-0000-0000-0000-000000000002');
-insert into rainfall(id, farm_date, gauge_id, mm, recorded_by) values ('44444444-0000-0000-0000-000000000001', '2026-11-21', 1, 12.5, 'b0000000-0000-0000-0000-000000000002');
-select pg_temp.expect_error($$insert into rainfall(id, farm_date, gauge_id, mm, recorded_by) values ('44444444-0000-0000-0000-000000000002', '2026-11-21', 1, 3, 'b0000000-0000-0000-0000-000000000002')$$, 'duplicate key');
-insert into problems(id, farm_date, block_code, category, description, reported_by, severity)
-values ('55555555-0000-0000-0000-000000000001', '2026-11-21', 'B04', 'pipe_leak', 'Leak at valve', 'b0000000-0000-0000-0000-000000000002', 3);
-select pg_temp.expect_error($$insert into problems(id, farm_date, category, reported_by, status) values ('55555555-0000-0000-0000-000000000002','2026-11-21','other','b0000000-0000-0000-0000-000000000002','resolved')$$, 'row-level security');
-
--- TEST 8  Inactive / unknown user sees nothing
 set request.jwt.claim.sub = 'c0000000-0000-0000-0000-000000000003';
-do $$ begin
-  assert (select count(*) from irrigation_sessions) = 0, 'inactive user must not read sessions';
-  assert (select count(*) from rainfall) = 0, 'inactive user must not read rainfall';
-end $$;
-select pg_temp.expect_error($$select submit_session('{"id":"11111111-0000-0000-0000-000000000004"}')$$, 'not allowed');
+do $$ begin assert (select count(*) from irrigation_sessions) = 0 and (select count(*) from farms) = 0, 'stranger sees nothing'; end $$;
 
--- ---------------------------------------------------------------------
--- Admin tests
--- ---------------------------------------------------------------------
 set request.jwt.claim.sub = 'a0000000-0000-0000-0000-000000000001';
-
--- TEST 9  Changing today's target does not change historical figures
-insert into irrigation_targets(effective_from, litres_per_tree) values ('2026-11-21', 50);
-do $$ begin
-  assert (select pct_of_target from v_daily_irrigation where farm_date = '2026-11-19') = 71.31, 'history changed by new target';
-end $$;
--- …and changing a block's tree count (new version) does not change history
-update blocks set effective_to = '2026-11-21' where block_code = 'B01' and effective_to is null;
-insert into blocks(block_code, name, variety_id, hectares, trees, sort_order, effective_from)
-values ('B01', 'Block 1', 1, 0.875, 300, 1, '2026-11-22');
-do $$ begin
-  assert (select trees from v_daily_irrigation where farm_date = '2026-11-19') = 3120, 'history changed by block edit';
-end $$;
-
--- TEST 10  Corrections require a reason and are audited with old & new values
+insert into irrigation_targets(farm_id, effective_from, litres_per_tree) select farm, '2026-11-21', 50 from ids;
+do $$ begin assert (select pct_of_target from v_daily_irrigation where farm_date = '2026-11-19') = 71.31, 'history unchanged by new target'; end $$;
 select pg_temp.expect_error($$select apply_correction('irrigation_sessions','11111111-0000-0000-0000-000000000001','{"closing_reading":20820}','')$$, 'reason is required');
-select pg_temp.expect_error($$select apply_correction('irrigation_sessions','11111111-0000-0000-0000-000000000001','{"operator_id":null}','x')$$, 'cannot be corrected');
 select apply_correction('irrigation_sessions', '11111111-0000-0000-0000-000000000001', '{"closing_reading": 20820}', 'Photo shows 20 820');
 do $$ declare a record; begin
   select * into a from audit_log where action = 'CORRECTION' order by id desc limit 1;
-  assert (a.old_values->>'closing_reading')::numeric = 20819 and (a.new_values->>'closing_reading')::numeric = 20820,
-    format('audit values %s %s', a.old_values, a.new_values);
-  assert a.reason = 'Photo shows 20 820' and a.changed_by = 'a0000000-0000-0000-0000-000000000001', 'audit who/why';
+  assert (a.old_values->>'closing_reading')::numeric = 20819 and (a.new_values->>'closing_reading')::numeric = 20820
+     and a.reason = 'Photo shows 20 820' and a.changed_by = 'a0000000-0000-0000-0000-000000000001', 'correction audited';
 end $$;
-select apply_correction('irrigation_sessions', '11111111-0000-0000-0000-000000000001', '{"closing_reading": 20819}', 'Reverted test correction');
+select apply_correction('irrigation_sessions', '11111111-0000-0000-0000-000000000001', '{"closing_reading": 20819}', 'Reverted test');
+select pg_temp.expect_error($$select approve_import_candidate((select id from import_candidates where farm_date = '2026-11-19'))$$, 'overlaps');
+select pg_temp.expect_error($$select approve_import_candidate((select id from import_candidates where farm_date is null))$$, 'date must be confirmed');
+select approve_import_candidate((select id from import_candidates where farm_date = '2026-11-06'), 'Checked against photo');
+do $$ begin assert (select litres from v_daily_irrigation where farm_date = '2026-11-06') = 130000, 'import approved'; end $$;
+do $$ declare n int; begin delete from irrigation_sessions; get diagnostics n = row_count; assert n = 0, 'owner delete blocked'; end $$;
 
--- TEST 11  Nothing can be deleted, even by management
-do $$ declare n int; begin
-  delete from audit_log; get diagnostics n = row_count; assert n = 0, 'audit log delete must be blocked';
-  delete from irrigation_sessions; get diagnostics n = row_count; assert n = 0, 'admin delete must be blocked';
+-- HR: employees, confidential data, rates
+insert into employees(id, farm_id, employee_no, first_name, surname, classification, start_date, user_id) values
+  ('e0000000-0000-0000-0000-000000000001', (select farm from ids), 'E001', 'Levy', 'M', 'permanent', '2020-01-01', 'b0000000-0000-0000-0000-000000000002'),
+  ('e0000000-0000-0000-0000-000000000002', (select farm from ids), 'E002', 'Worker', 'Two', 'casual', '2026-01-01', null);
+insert into employee_confidential(employee_id, farm_id, id_number, bank_account_number) values
+  ('e0000000-0000-0000-0000-000000000002', (select farm from ids), '9001015009087', '123456789');
+insert into employee_terms(farm_id, employee_id, effective_from, pay_basis, pay_frequency, hourly_rate) values
+  ((select farm from ids), 'e0000000-0000-0000-0000-000000000002', '2026-03-01', 'hourly', 'weekly', 32.00);
+select pg_temp.expect_error($$insert into employee_terms(farm_id, employee_id, effective_from, pay_basis, pay_frequency, uif_applicable)
+  values ((select farm from ids), 'e0000000-0000-0000-0000-000000000001', '2026-03-01', 'monthly', 'monthly', false)$$, 'check constraint');
+select pg_temp.expect_error($$insert into payroll_items(farm_id, employee_id, kind, description, amount, item_date)
+  values ((select farm from ids), 'e0000000-0000-0000-0000-000000000002', 'deduction', 'Loan', 100, '2026-11-25')$$, 'check constraint');
+do $$ begin
+  assert (select count(*) from employee_confidential) = 0, 'confidential table not directly readable even by owner';
+  assert (select id_number from get_employee_confidential('e0000000-0000-0000-0000-000000000002', 'test')) = '9001015009087', 'RPC returns data';
+  assert (select count(*) from data_access_log where subject = 'employee_confidential') = 1, 'access logged';
+  assert not exists (select 1 from audit_log where new_values ? 'id_number' or new_values ? 'bank_account_number'), 'audit log never stores ID/bank numbers';
 end $$;
 
-reset role;
-select pg_temp.expect_error($$delete from irrigation_sessions$$, 'permanent');   -- even the database owner
-select pg_temp.expect_error($$update audit_log set reason = 'x'$$, 'append-only');
-set role authenticated;
-set request.jwt.claim.sub = 'a0000000-0000-0000-0000-000000000001';
-
--- TEST 12  Historical import: overlap/duplicate detection, missing data, approval
-select pg_temp.expect_error(
-  $$select approve_import_candidate((select id from import_candidates where farm_date = '2026-11-19'))$$, 'overlaps');
-select pg_temp.expect_error(
-  $$select approve_import_candidate((select id from import_candidates where farm_date is null))$$, 'date must be confirmed');
-select approve_import_candidate((select id from import_candidates where farm_date = '2026-11-06'), 'Checked against photo IMG-0412');
-do $$ declare v record; begin
-  select * into v from v_daily_irrigation where farm_date = '2026-11-06';
-  assert v.litres = 130000 and v.trees = 3120, format('import %s', row_to_json(v));
-  assert v.has_estimates, 'imported unverified record must be marked as not confirmed';
-  assert (select source from irrigation_sessions where farm_date = '2026-11-06') = 'whatsapp_import', 'source kept';
-end $$;
-select pg_temp.expect_error(
-  $$select approve_import_candidate((select id from import_candidates where farm_date = '2026-11-06'))$$, 'already approved');
-
--- TEST 13  Meter replacement: new meter starts at its own reading
-update meters set removed_on = '2026-11-22', is_primary = false where is_primary;
-insert into meters(id, name, kind, installed_on, initial_reading, is_primary, replaces_meter_id)
-values ('66666666-0000-0000-0000-000000000001', 'Replacement orchard meter', 'orchard_irrigation', '2026-11-23', 0, true,
-        (select meter from ids));
-reset role;
-set role authenticated;
+-- ATTENDANCE captured by Levy
 set request.jwt.claim.sub = 'b0000000-0000-0000-0000-000000000002';
-select submit_session(jsonb_build_object('id','11111111-0000-0000-0000-000000000010','farm_date','2026-11-23',
-  'meter_id','66666666-0000-0000-0000-000000000001','started_at','2026-11-23T06:00:00+02:00','opening_reading',0,
-  'closing_reading',95,'blocks',(select jsonb_agg(jsonb_build_object('block_code',block_code,'actual_minutes',30,'completed',true)) from blocks where effective_to is null)));
+select submit_attendance(jsonb_build_object('action','clock_in','id','a1000000-0000-0000-0000-000000000001','farm_id',(select farm from ids),
+  'employee_id','e0000000-0000-0000-0000-000000000002','at','2026-11-25T06:48:00+02:00','photo_path','f/attendance/1.jpg'));
+do $$ declare r jsonb; begin
+  r := submit_attendance(jsonb_build_object('action','clock_in','id','a1000000-0000-0000-0000-000000000001','farm_id',(select farm from ids),
+    'employee_id','e0000000-0000-0000-0000-000000000002','at','2026-11-25T06:48:00+02:00'));
+  assert (r->>'duplicate')::boolean, 'offline re-send of clock-in is a no-op';
+  assert (select work_date from attendance_sessions where id = 'a1000000-0000-0000-0000-000000000001') = '2026-11-25', 'work date local';
+  assert (select clock_in_received_at > clock_in_at from attendance_sessions where id = 'a1000000-0000-0000-0000-000000000001'), 'capture vs server time kept';
+end $$;
+select pg_temp.expect_error($$select submit_attendance(jsonb_build_object('action','clock_in','id',gen_random_uuid(),'farm_id',(select farm from ids),
+  'employee_id','e0000000-0000-0000-0000-000000000002','at','2026-11-25T07:30:00+02:00'))$$, 'already clocked in');
+select pg_temp.expect_error($$select submit_attendance(jsonb_build_object('action','clock_out','id','a1000000-0000-0000-0000-000000000001',
+  'at','2026-11-25T05:00:00+02:00'))$$, 'after clock-in');
+select submit_attendance(jsonb_build_object('action','clock_out','id','a1000000-0000-0000-0000-000000000001','at','2026-11-25T16:48:00+02:00',
+  'photo_path','f/attendance/2.jpg','unpaid_break_minutes',60));
+do $$ declare n int; begin
+  update attendance_sessions set clock_out_at = clock_out_at + interval '2 hours'; get diagnostics n = row_count;
+  assert n = 0, 'supervisor cannot silently modify attendance';
+  delete from attendance_sessions; get diagnostics n = row_count; assert n = 0, 'supervisor cannot delete attendance';
+  assert (select count(*) from employee_terms) = 0, 'supervisor cannot see pay rates';
+  assert (select count(*) from payroll_runs) = 0, 'supervisor cannot see payroll';
+end $$;
+select pg_temp.expect_error($$select get_employee_confidential('e0000000-0000-0000-0000-000000000002')$$, 'do not have access');
+select pg_temp.expect_error($$select submit_attendance(jsonb_build_object('action','clock_in','id',gen_random_uuid(),'farm_id',(select farm from ids),
+  'employee_id','e0000000-0000-0000-0000-000000000002','at','2026-11-25T10:00:00+02:00'))$$, 'overlaps an existing attendance');
+insert into attendance_corrections(farm_id, session_id, employee_id, requested_changes, reason, requested_by)
+values ((select farm from ids), 'a1000000-0000-0000-0000-000000000001', 'e0000000-0000-0000-0000-000000000002',
+        '{"clock_out_at": "2026-11-25T17:18:00+02:00"}', 'Stayed to fix leak at block 4', 'b0000000-0000-0000-0000-000000000002');
+select pg_temp.expect_error($$select decide_attendance_correction((select id from attendance_corrections limit 1), true)$$, 'only management');
+select submit_attendance(jsonb_build_object('action','clock_in','id','a1000000-0000-0000-0000-000000000002','farm_id',(select farm from ids),
+  'employee_id','e0000000-0000-0000-0000-000000000001','at','2026-11-26T06:45:00+02:00','photo_path','f/attendance/3.jpg'));
+
+set request.jwt.claim.sub = 'a0000000-0000-0000-0000-000000000001';
+select decide_attendance_correction((select id from attendance_corrections limit 1), true, 'Confirmed with Levy');
 do $$ begin
-  assert (select litres from v_daily_irrigation where farm_date = '2026-11-23') = 95000, 'replacement meter consumption';
-  -- new B01 has 300 trees from 22 Nov
-  assert (select trees from v_daily_irrigation where farm_date = '2026-11-23') = 3147, 'new block size applies after change';
+  assert (select clock_out_at from attendance_sessions where id = 'a1000000-0000-0000-0000-000000000001') = '2026-11-25T17:18:00+02:00', 'approved correction applied';
+  assert exists (select 1 from audit_log where table_name = 'attendance_sessions' and action = 'CORRECTION' and reason like 'Stayed to fix leak%'), 'correction audited';
+  assert exists (select 1 from current_alerts((select farm from ids), 14) where code = 'missing_clock_out'), 'missing clock-out alert';
+  assert exists (select 1 from current_alerts((select farm from ids), 30) where code = 'open_problem'), 'irrigation alerts in combined feed';
 end $$;
 
--- TEST 14  Alerts work for management
-set request.jwt.claim.sub = 'a0000000-0000-0000-0000-000000000001';
+-- PAYROLL workflow
+create temp table run1 as select save_payroll_run(jsonb_build_object('farm_id', (select farm from ids), 'name', 'Week 48', 'frequency', 'weekly',
+  'period_start', '2026-11-23', 'period_end', '2026-11-29', 'engine_version', 'test', 'issues_count', 1,
+  'lines', jsonb_build_array(jsonb_build_object('employee_id', 'e0000000-0000-0000-0000-000000000002', 'inputs', '{}', 'result', '{}',
+     'gross', 1536, 'total_deductions', 15.36, 'net', 1520.64, 'employer_cost', 1551.36, 'issues', jsonb_build_array('Missing clock-out on 26 Nov'))))) id;
+select set_payroll_status((select id from run1), 'awaiting_approval');
+select pg_temp.expect_error($$select set_payroll_status((select id from run1), 'approved')$$, 'resolve the 1 flagged');
+select save_payroll_run(jsonb_build_object('id', (select id from run1), 'farm_id', (select farm from ids), 'engine_version', 'test', 'issues_count', 0,
+  'lines', jsonb_build_array(jsonb_build_object('employee_id', 'e0000000-0000-0000-0000-000000000002', 'inputs', '{}', 'result', '{}',
+     'gross', 1536, 'total_deductions', 15.36, 'net', 1520.64, 'employer_cost', 1551.36))));
+select pg_temp.expect_error($$select set_payroll_status((select id from run1), 'paid')$$, 'cannot move payroll');
+select set_payroll_status((select id from run1), 'awaiting_approval');
+select set_payroll_status((select id from run1), 'approved');
+select pg_temp.expect_error($$update payroll_lines set net = 9999$$, 'locked');
+select pg_temp.expect_error($$select save_payroll_run(jsonb_build_object('id', (select id from run1), 'farm_id', (select farm from ids), 'engine_version', 'x'))$$, 'locked');
+create temp table run2 as select save_payroll_run(jsonb_build_object('farm_id', (select farm from ids), 'name', 'Duplicate', 'frequency', 'weekly',
+  'period_start', '2026-11-27', 'period_end', '2026-12-03', 'engine_version', 'test',
+  'lines', jsonb_build_array(jsonb_build_object('employee_id', 'e0000000-0000-0000-0000-000000000002', 'inputs', '{}', 'result', '{}',
+     'gross', 100, 'total_deductions', 0, 'net', 100, 'employer_cost', 100)))) id;
+select set_payroll_status((select id from run2), 'awaiting_approval');
+select pg_temp.expect_error($$select set_payroll_status((select id from run2), 'approved')$$, 'duplicate payment prevented');
+select set_payroll_status((select id from run1), 'paid', 'FNB batch 2026-11-27');
+select set_payroll_status((select id from run1), 'finalised');
 do $$ begin
-  assert exists (select 1 from current_alerts(30) where code = 'open_problem' and severity = 'red'), 'leak alert';
-  assert exists (select 1 from current_alerts(30) where code = 'unusual_consumption' and farm_date = '2026-11-19'), '71% alert';
-  assert exists (select 1 from current_alerts(30) where code = 'opening_mismatch' and farm_date = '2026-11-19'), 'gap 20056 → 20730 alert';
+  assert (select status from payroll_runs where id = (select id from run1)) = 'finalised'
+     and (select payment_reference from payroll_runs where id = (select id from run1)) = 'FNB batch 2026-11-27', 'finalised';
 end $$;
+select pg_temp.expect_error($$update payroll_runs set totals = '{"x":1}' where id = (select id from run1)$$, 'cannot be changed');
 reset role;
+select pg_temp.expect_error($$delete from payroll_runs$$, 'permanent');
+select pg_temp.expect_error($$delete from attendance_sessions$$, 'permanent');

@@ -1,0 +1,56 @@
+// Gathers APPROVED records from the database and runs the deterministic
+// payroll engine. Used by the Generate Payroll screen and the AI assistant.
+import type { Api } from '../data/api';
+import type { Employee, EmploymentClass } from '../data/types';
+import { addDays, dateRange } from './format';
+import { calculatePayroll, isoDow, type AbsenceIn, type AttendanceIn, type ItemIn, type PayFrequency, type PayrollResult, type TermsIn } from './payroll';
+
+export type EmployeeFilter = 'all' | EmploymentClass;
+
+export interface PayrollInputs {
+  employees: Employee[]; terms: Record<string, TermsIn[]>; attendance: AttendanceIn[]; absences: AbsenceIn[]; items: ItemIn[];
+  rules: { key: string; effective_from: string; value: any }[]; holidays: { date: string; name: string }[]; dob: Record<string, string | null>;
+}
+
+export async function loadPayrollInputs(api: Api, start: string, end: string, withDob = true): Promise<PayrollInputs> {
+  const [employees, termsAll, attendance, exceptions, leave, items, rules, holidays] = await Promise.all([
+    api.listEmployees(), api.listTerms(), api.listAttendance(addDays(start, -1), end), api.listExceptions(start, end), api.listLeave(),
+    api.listItems(), api.listStatutoryRules(), api.listHolidays()]);
+  const terms: Record<string, TermsIn[]> = {};
+  for (const t of termsAll) (terms[t.employee_id] ??= []).push(t as unknown as TermsIn);
+  const absences: AbsenceIn[] = [
+    ...exceptions.filter((x) => !['late_arrival', 'early_departure'].includes(x.type)).map((x) => ({ employee_id: x.employee_id, date: x.work_date, type: x.type as AbsenceIn['type'], status: x.status })),
+    ...leave.filter((l) => l.end_date >= start && l.start_date <= end && l.status !== 'rejected').flatMap((l) =>
+      dateRange(l.start_date < start ? start : l.start_date, l.end_date > end ? end : l.end_date).map((d) => ({ employee_id: l.employee_id, date: d,
+        type: ({ annual: 'annual_leave', sick: 'sick_leave', family_responsibility: 'family_responsibility', unpaid: 'unpaid_leave', maternity: 'maternity', parental: 'parental', other: 'other_approved' } as const)[l.leave_type],
+        status: l.status }))),
+  ];
+  let dob: Record<string, string | null> = {};
+  if (withDob) { try { dob = Object.fromEntries((await api.bankDetails('payroll calculation (age rebates)')).map((b) => [b.employee_id, b.date_of_birth])); } catch { dob = {}; } }
+  return { employees, terms, attendance: attendance as AttendanceIn[], absences, items: items as ItemIn[], rules, holidays, dob };
+}
+
+export function runPayroll(inp: PayrollInputs, p: { start: string; end: string; frequency: PayFrequency; filter: EmployeeFilter; timezone: string; sdlLiable: 'yes' | 'no' | 'auto'; employeeIds?: string[] }): PayrollResult {
+  const emps = inp.employees.filter((e) => (p.filter === 'all' || e.classification === p.filter) && (!p.employeeIds || p.employeeIds.includes(e.id))
+    && e.start_date <= p.end && (!e.end_date || e.end_date >= p.start) && e.status !== 'suspended'
+    && (inp.terms[e.id] ?? []).some((t) => t.effective_from <= p.end && (p.frequency === t.pay_frequency || p.employeeIds)));
+  return calculatePayroll(
+    emps.map((e) => ({ id: e.id, name: `${e.first_name} ${e.surname}`, employee_no: e.employee_no, classification: e.classification, start_date: e.start_date, end_date: e.end_date,
+      scheduled_days: e.scheduled_days, ordinarily_works_sunday: e.ordinarily_works_sunday, normal_hours_per_day: e.normal_hours_per_day, date_of_birth: inp.dob[e.id] ?? null })),
+    inp.terms, inp.attendance, inp.absences, inp.items, { periodStart: p.start, periodEnd: p.end, frequency: p.frequency, timezone: p.timezone, rules: inp.rules, holidays: inp.holidays, sdlLiable: p.sdlLiable });
+}
+
+/** Attendance summary per employee (days, hours, absences) — no money involved. */
+export function attendanceSummary(inp: PayrollInputs, start: string, end: string) {
+  return inp.employees.map((e) => {
+    const s = inp.attendance.filter((a) => a.employee_id === e.id && a.work_date >= start && a.work_date <= end && a.status !== 'void');
+    const minutes = s.reduce((t, a) => t + (a.clock_out_at ? Math.max(0, (Date.parse(a.clock_out_at) - Date.parse(a.clock_in_at)) / 60000 - a.unpaid_break_minutes) : 0), 0);
+    const scheduledDays = dateRange(start, end).filter((d) => e.scheduled_days.includes(isoDow(d)) && d >= e.start_date);
+    const present = new Set(s.map((a) => a.work_date));
+    const absences = inp.absences.filter((x) => x.employee_id === e.id && x.date >= start && x.date <= end);
+    const unexplained = scheduledDays.filter((d) => !present.has(d) && !absences.some((x) => x.date === d) && !inp.holidays.some((h) => h.date === d));
+    return { employee: `${e.first_name} ${e.surname}`, employee_no: e.employee_no, classification: e.classification, daysPresent: present.size,
+      hours: Math.round((minutes / 60) * 100) / 100, openSessions: s.filter((a) => a.status === 'open').length,
+      absences: absences.map((x) => `${x.date} ${x.type.replace(/_/g, ' ')}${x.status !== 'approved' ? ` (${x.status})` : ''}`), unexplainedAbsences: unexplained };
+  });
+}

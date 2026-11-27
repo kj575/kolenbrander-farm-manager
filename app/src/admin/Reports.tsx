@@ -62,7 +62,7 @@ export function ReportsPage() {
     const light = trafficLight({ figures: f, target: targetOn(config.targets, day), report: rep, instruction: instr, majorProblemOpen: false, reportDue: false });
     const rain = rainStats(data.rain, day);
     const problems = data.problems.filter((p) => p.farm_date === day);
-    const text = [`*KOLENBRANDER – Irrigation ${fmtDateLong(day)}*`, '',
+    const text = [`*FM360 · ${config.farm.name}*`, `Irrigation – ${fmtDateLong(day)}`, '',
       f.sessions ? `💧 Water: *${fmtNum(f.litres)} L* (${fmtNum(f.m3, 1)} m³)` : rep?.no_irrigation ? `No irrigation – ${rep.no_irrigation_reason?.replace('_', ' ')}` : 'No irrigation recorded',
       f.sessions ? `🌳 Per tree: *${fmtNum(f.litresPerTree, 2)} L* (target ${fmtNum(f.targetLitresPerTree)} L)` : '',
       f.sessions ? `🎯 Target achieved: *${fmtNum(f.pctOfTarget, 1)}%* of ${fmtNum(f.targetLitres)} L` : '',
@@ -74,7 +74,7 @@ export function ReportsPage() {
     return { f, light, text, rain };
   }, [data, day, config]);
 
-  const fname = (ext: string) => `kolenbrander-${kind}-${from}-to-${to}.${ext}`;
+  const fname = (ext: string) => `fm360-${kind}-${from}-to-${to}.${ext}`;
 
   return (
     <>
@@ -83,11 +83,11 @@ export function ReportsPage() {
         <h3>WhatsApp daily summary</h3>
         <div className="row"><input type="date" value={day} max={today} onChange={(e) => setDay(e.target.value)} style={{ width: 160 }} />
           <button className="btn" onClick={async () => dayView && setMsg((await shareText(dayView.text)) === 'copied' ? 'Copied — paste into WhatsApp' : null)}>Share text</button>
-          <button className="btn blue" onClick={() => dayView && reportImage('Farm Management | Irrigation', fmtDateLong(day), { text: dayView.light.reason, color: { green: '#2e7d32', orange: '#e67e00', red: '#c62828', grey: '#757575' }[dayView.light.light] },
+          <button className="btn blue" onClick={() => dayView && reportImage(`${config.farm.name} · Irrigation`, fmtDateLong(day), { text: dayView.light.reason, color: { green: '#2e7d32', orange: '#e67e00', red: '#c62828', grey: '#757575' }[dayView.light.light] },
             [['Total water', `${fmtNum(dayView.f.litres)} L`, `Target ${fmtNum(dayView.f.targetLitres)} L`], ['Water per tree', `${fmtNum(dayView.f.litresPerTree, 2)} L`, `Target ${fmtNum(dayView.f.targetLitresPerTree)} L/tree`],
               ['Target achieved', `${fmtNum(dayView.f.pctOfTarget, 1)}%`], ['Duration', `${dayView.f.minutesPerBlock ?? '—'} min`, 'per block'],
               ['Blocks completed', `${dayView.f.blocksIrrigated} / ${blocksOn(config.blocks, day).length}`, `${fmtNum(dayView.f.trees)} trees`], ['Rainfall', `${dayView.rain.today ?? 0} mm`, `7 days ${dayView.rain.last7} mm`],
-              ['Opening meter', `${fmtNum(dayView.f.openingReading)} m³`], ['Closing meter', `${fmtNum(dayView.f.closingReading)} m³`]], `kolenbrander-${day}.png`)}>Report image</button></div>
+              ['Opening meter', `${fmtNum(dayView.f.openingReading)} m³`], ['Closing meter', `${fmtNum(dayView.f.closingReading)} m³`]], `fm360-irrigation-${day}.png`)}>Report image</button></div>
         {dayView && <pre className="msg mt">{dayView.text}</pre>}
         {msg && <div className="ok">{msg}</div>}
       </div>
@@ -117,8 +117,8 @@ export function ReportsPage() {
         <h3>Complete database export</h3>
         <p className="small muted">Everything: configuration, every irrigation session and block line, reports, rainfall, problems, instructions, imports and the full audit trail. Keep a copy offline as an extra backup (the database itself is also backed up automatically).</p>
         <div className="row">
-          <button className="btn" onClick={async () => { const all = await api.exportAll(); await exportExcel(Object.entries(all).map(([t, rows]) => { const cols = [...new Set(rows.flatMap((r: any) => Object.keys(r)))]; return { title: t, columns: cols, rows: rows.map((r: any) => cols.map((c) => r[c] ?? null)) }; }), `kolenbrander-full-export-${today}.xlsx`); }}>Full export (Excel)</button>
-          <button className="btn secondary" onClick={async () => { const all = await api.exportAll(); download(new Blob([JSON.stringify({ exported_at: new Date().toISOString(), ...all }, null, 1)], { type: 'application/json' }), `kolenbrander-full-export-${today}.json`); }}>Full export (JSON)</button>
+          <button className="btn" onClick={async () => { const all = await api.exportAll(); await exportExcel(Object.entries(all).map(([t, rows]) => { const cols = [...new Set(rows.flatMap((r: any) => Object.keys(r)))]; return { title: t, columns: cols, rows: rows.map((r: any) => cols.map((c) => r[c] ?? null)) }; }), `fm360-full-export-${today}.xlsx`); }}>Full export (Excel)</button>
+          <button className="btn secondary" onClick={async () => { const all = await api.exportAll(); download(new Blob([JSON.stringify({ exported_at: new Date().toISOString(), ...all }, null, 1)], { type: 'application/json' }), `fm360-full-export-${today}.json`); }}>Full export (JSON)</button>
         </div>
       </div>
     </>

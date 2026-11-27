@@ -7,7 +7,8 @@
 // =====================================================================
 import { createStore, del, entries, get, set } from 'idb-keyval';
 import type { Api, ReportPayload, SessionPayload } from '../data/api';
-import type { Problem, Rainfall } from '../data/types';
+import type { AttendancePayload } from '../data/api';
+import type { AttendanceCorrection, AttendanceException, Problem, Rainfall, TaskAllocation } from '../data/types';
 import { uuid } from '../lib/format';
 
 export type OutboxOp =
@@ -16,9 +17,17 @@ export type OutboxOp =
   | { kind: 'report'; payload: ReportPayload }
   | { kind: 'rainfall'; payload: Omit<Rainfall, 'source' | 'void'> }
   | { kind: 'problem'; payload: Omit<Problem, 'status' | 'reported_at'> & { reported_at: string } }
-  | { kind: 'ack'; payload: { instructionId: string; completed: boolean; note?: string } };
+  | { kind: 'ack'; payload: { instructionId: string; completed: boolean; note?: string } }
+  | { kind: 'attendance'; payload: AttendancePayload; label?: string }
+  | { kind: 'exception'; payload: Omit<AttendanceException, 'status'> }
+  | { kind: 'allocation'; payload: TaskAllocation }
+  | { kind: 'correction'; payload: Omit<AttendanceCorrection, 'status' | 'requested_at'> };
 
-export interface OutboxItem { key: string; seq: number; createdAt: string; op: OutboxOp; attempts: number; lastError: string | null; failed: boolean; label: string }
+export interface OutboxItem { key: string; seq: number; createdAt: string; op: OutboxOp; attempts: number; lastError: string | null; failed: boolean; label: string; farmId?: string }
+
+let currentFarm = '';
+/** The farm new records belong to (set when the user selects a farm). */
+export const setOutboxFarm = (id: string) => { currentFarm = id; };
 
 const outboxStore = () => createStore('kfm-outbox', 'items');
 const photoStore = () => createStore('kfm-photos', 'blobs');
@@ -37,13 +46,17 @@ function labelOf(op: OutboxOp): string {
     case 'rainfall': return `Rainfall ${op.payload.mm} mm`;
     case 'problem': return 'Problem report';
     case 'ack': return op.payload.completed ? 'Instruction completed' : 'Instruction received';
+    case 'attendance': return op.label ?? (op.payload.action === 'clock_in' ? 'Clock in' : 'Clock out');
+    case 'exception': return 'Attendance: ' + op.payload.type.replace(/_/g, ' ');
+    case 'allocation': return 'Task allocation';
+    case 'correction': return 'Attendance correction request';
   }
 }
 
 export async function enqueue(op: OutboxOp): Promise<void> {
   const seq = ++seqCounter;
   const key = `${String(seq).padStart(16, '0')}-${uuid()}`;
-  const item: OutboxItem = { key, seq, createdAt: new Date().toISOString(), op, attempts: 0, lastError: null, failed: false, label: labelOf(op) };
+  const item: OutboxItem = { key, seq, createdAt: new Date().toISOString(), op, attempts: 0, lastError: null, failed: false, label: labelOf(op), farmId: currentFarm || undefined };
   await set(key, item, outboxStore());
   notify();
 }
@@ -78,6 +91,10 @@ async function execute(api: Api, op: OutboxOp) {
     case 'rainfall': return api.addRainfall(op.payload);
     case 'problem': return api.addProblem(op.payload);
     case 'ack': return api.ackInstruction(op.payload.instructionId, op.payload.completed, op.payload.note);
+    case 'attendance': return api.submitAttendance(op.payload);
+    case 'exception': return api.addException(op.payload);
+    case 'allocation': return api.addAllocation(op.payload);
+    case 'correction': return api.requestCorrection(op.payload);
   }
 }
 
@@ -91,7 +108,9 @@ export function flush(api: Api): Promise<{ sent: number; failed: number; stopped
     try {
       for (const item of await listOutbox()) {
         if (item.failed) continue;
+        const previousFarm = api.farmId?.() ?? '';
         try {
+          if (item.farmId && api.setFarm) api.setFarm(item.farmId);   // records always go to the farm they were captured for
           await execute(api, item.op);
           await del(item.key, outboxStore());
           if (item.op.kind === 'photo') await del(item.op.path, photoStore());
@@ -102,6 +121,8 @@ export function flush(api: Api): Promise<{ sent: number; failed: number; stopped
           if (permanent) { failed++; continue; }
           stoppedOnNetwork = true;
           break;
+        } finally {
+          if (item.farmId && previousFarm && api.setFarm) api.setFarm(previousFarm);
         }
       }
     } finally {

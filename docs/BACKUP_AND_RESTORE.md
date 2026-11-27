@@ -21,8 +21,8 @@ GitHub → this repository → **Settings → Secrets and variables → Actions 
 | `BACKUP_PASSPHRASE` | A long passphrase. **Save it in your password manager — without it a backup cannot be opened.** |
 
 Then **Actions → Nightly database backup → Run workflow** once to test it. Each
-run produces an artifact `kolenbrander-db-backup` containing
-`kolenbrander-YYYY-MM-DD.dump.gpg`.
+run produces an artifact `fm360-db-backup` containing
+`fm360-YYYY-MM-DD.dump.gpg`.
 
 Meter photos are files in Supabase Storage. They are not inside the database
 dump (the dump keeps the list of photo paths). Supabase Storage is durable
@@ -45,13 +45,13 @@ On a computer with PostgreSQL 17 client tools and GnuPG installed:
 
 ```bash
 # 1. Download the artifact from GitHub Actions and unzip it, then decrypt:
-gpg --decrypt kolenbrander-2026-11-27.dump.gpg > kolenbrander.dump
+gpg --decrypt fm360-2026-11-27.dump.gpg > fm360.dump
 
 # 2. Create a NEW empty Supabase project (Step 1 of DEPLOYMENT.md, skip Step 2).
 
 # 3. Restore everything into it:
 pg_restore --no-owner --no-privileges --clean --if-exists \
-  -d "postgresql://postgres.<ref>:<password>@<pooler-host>:5432/postgres" kolenbrander.dump
+  -d "postgresql://postgres.<ref>:<password>@<pooler-host>:5432/postgres" fm360.dump
 ```
 
 Then point the app at the new project (change `VITE_SUPABASE_URL` and

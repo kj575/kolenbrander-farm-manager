@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useApp } from '../App';
-import type { Block, Meter, MeterKind, Profile } from '../data/types';
+import type { Block, FarmRole, Meter, MeterKind } from '../data/types';
 import { blocksOn, targetOn } from '../lib/calc';
 import { addDays, fmtDate, fmtDateTime, fmtNum, saDate, uuid } from '../lib/format';
 import { useAsync } from '../components/common';
@@ -30,11 +30,20 @@ export function SettingsPage() {
       <div className="card">
         <h3>Farm</h3>
         <div className="grid two">
-          {(['name', 'location', 'crop', 'tree_spacing', 'irrigation_system'] as const).map((k) => <label key={k} className="field"><span>{k.replace('_', ' ')}</span><input disabled={ro} value={(farm[k] as string) ?? ''} onChange={(e) => setFarm({ ...farm, [k]: e.target.value })} /></label>)}
+          {(['name', 'location', 'tree_spacing', 'irrigation_system'] as const).map((k) => <label key={k} className="field"><span>{k.replace('_', ' ')}</span><input disabled={ro} value={(farm[k] as string) ?? ''} onChange={(e) => setFarm({ ...farm, [k]: e.target.value })} /></label>)}
+          <label className="field"><span>Crop</span><input disabled value={farm.crop ?? ''} /></label>
           <label className="field"><span>Year planted</span><input disabled={ro} type="number" value={farm.year_planted ?? ''} onChange={(e) => setFarm({ ...farm, year_planted: Number(e.target.value) })} /></label>
+        </div>
+        <h3 className="mt">Registered employer details (payslips & statutory reports)</h3>
+        <div className="grid two">
+          {(['employer_name', 'employer_address', 'paye_reference', 'uif_reference', 'sdl_reference'] as const).map((k) => <label key={k} className="field"><span>{k.replace(/_/g, ' ')}</span><input disabled={ro} value={(farm[k] as string) ?? ''} onChange={(e) => setFarm({ ...farm, [k]: e.target.value })} /></label>)}
         </div>
         {!ro && <button className="btn" onClick={() => run(() => api.saveFarm(farm), 'Farm saved')}>Save farm</button>}
       </div>
+      <PayrollPrivacyCard ro={ro} onSaved={(m) => run(async () => {}, m)} />
+      <ActivitiesCard ro={ro} />
+      <StatutoryCard />
+      <RegisterFarmCard />
 
       <div className="card">
         <h3>Blocks</h3>
@@ -176,35 +185,109 @@ function MetersCard({ ro, onSaved }: { ro: boolean; onSaved: () => void }) {
 
 // ---------------------------------------------------------------------
 export function UsersPage() {
-  const { api, profile } = useApp();
-  const users = useAsync(() => api.listProfiles(), [api]);
-  const [n, setN] = useState({ email: '', password: '', full_name: '', role: 'operator' as Profile['role'] });
+  const { api, membership } = useApp();
+  const members = useAsync(() => api.listMembers(), [api]);
+  const [n, setN] = useState({ email: '', password: '', full_name: '', role: 'supervisor' as FarmRole, pay: false });
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  if (profile.role !== 'admin') return <div className="card">Only management can manage users.</div>;
+  const isOwner = membership.role === 'owner';
+  if (!['owner', 'manager'].includes(membership.role)) return <div className="card">Only the farm owner or manager can manage access.</div>;
+  const ROLE: Record<FarmRole, string> = { owner: 'Owner (everything)', manager: 'Manager', supervisor: 'Supervisor (field capture, e.g. Levy)', viewer: 'Viewer (read-only)' };
+  const change = async (userId: string, ch: any) => { setErr(null); try { await api.updateMember(userId, ch); members.reload(); } catch (e: any) { setErr(e.message); } };
   return (
     <>
-      <h1>Users</h1>
+      <h1>Team & access — {membership.farm.name}</h1>
+      <p className="small muted">Access is per farm: a person can have a different role on each farm they work on. Pay access (wages, salaries, bank and ID details) is granted separately and only by the owner.</p>
+      {err && <div className="error">{err}</div>}
       <div className="card"><div className="table-wrap"><table className="data">
-        <thead><tr><th>Name</th><th>Role</th><th>Status</th><th></th></tr></thead>
-        <tbody>{(users.data ?? []).map((u) => <tr key={u.id}><td>{u.full_name}<div className="small muted">{u.email}</div></td>
-          <td><select value={u.role} disabled={u.id === profile.id} onChange={async (e) => { await api.updateProfile(u.id, { role: e.target.value as Profile['role'] }); users.reload(); }} style={{ width: 150 }}>
-            <option value="operator">Operator (Levy)</option><option value="admin">Administrator</option><option value="viewer">Viewer (read-only)</option></select></td>
-          <td>{u.active ? <span className="badge green">active</span> : <span className="badge orange">inactive</span>}</td>
-          <td>{u.id !== profile.id && <button className="btn ghost small" onClick={async () => { await api.updateProfile(u.id, { active: !u.active }); users.reload(); }}>{u.active ? 'Deactivate' : 'Activate'}</button>}</td></tr>)}</tbody>
+        <thead><tr><th>Name</th><th>Role on this farm</th><th>Pay access</th><th>Status</th><th></th></tr></thead>
+        <tbody>{(members.data ?? []).map((m) => <tr key={m.user_id}><td>{m.full_name ?? m.user_id.slice(0, 8)}</td>
+          <td><select value={m.role} disabled={!isOwner && m.role === 'owner'} onChange={(e) => change(m.user_id, { role: e.target.value })} style={{ width: 260 }}>{(Object.keys(ROLE) as FarmRole[]).filter((r) => isOwner || r !== 'owner').map((r) => <option key={r} value={r}>{ROLE[r]}</option>)}</select></td>
+          <td><input type="checkbox" disabled={!isOwner || m.role === 'owner'} checked={m.can_view_pay || m.role === 'owner'} onChange={(e) => change(m.user_id, { can_view_pay: e.target.checked })} /></td>
+          <td>{m.active ? <span className="badge green">active</span> : <span className="badge orange">inactive</span>}</td>
+          <td><button className="btn ghost small" onClick={() => change(m.user_id, { active: !m.active })}>{m.active ? 'Remove access' : 'Restore access'}</button></td></tr>)}</tbody>
       </table></div></div>
-      <div className="card"><h3>Add user</h3>
+      <div className="card"><h3>Add a person to this farm</h3>
         <div className="grid two">
           <label className="field"><span>Full name</span><input value={n.full_name} onChange={(e) => setN({ ...n, full_name: e.target.value })} /></label>
           <label className="field"><span>Email (login name)</span><input value={n.email} onChange={(e) => setN({ ...n, email: e.target.value })} placeholder="levy@yourfarm.co.za" /></label>
-          <label className="field"><span>Password (min 8 characters)</span><input value={n.password} onChange={(e) => setN({ ...n, password: e.target.value })} /></label>
-          <label className="field"><span>Role</span><select value={n.role} onChange={(e) => setN({ ...n, role: e.target.value as Profile['role'] })}><option value="operator">Operator</option><option value="admin">Administrator</option><option value="viewer">Viewer</option></select></label>
+          <label className="field"><span>Password for a new login (min 8) — not needed if they already use FM360</span><input value={n.password} onChange={(e) => setN({ ...n, password: e.target.value })} /></label>
+          <label className="field"><span>Role</span><select value={n.role} onChange={(e) => setN({ ...n, role: e.target.value as FarmRole })}>{(Object.keys(ROLE) as FarmRole[]).filter((r) => isOwner || r !== 'owner').map((r) => <option key={r} value={r}>{ROLE[r]}</option>)}</select></label>
         </div>
+        {isOwner && <label className="small"><input type="checkbox" checked={n.pay} onChange={(e) => setN({ ...n, pay: e.target.checked })} /> Allow access to confidential pay information</label>}
         {err && <div className="error">{err}</div>}{msg && <div className="ok">{msg}</div>}
-        <button className="btn" onClick={async () => { setErr(null); setMsg(null); if (n.password.length < 8) return setErr('Password must be at least 8 characters'); try { await api.createUser(n.email.trim(), n.password, n.full_name.trim(), n.role); setMsg(`Created ${n.full_name}. Give them the email and password.`); setN({ email: '', password: '', full_name: '', role: 'operator' }); users.reload(); } catch (e: any) { setErr(e.message); } }}>Create user</button>
+        <div className="mt"><button className="btn" onClick={async () => { setErr(null); setMsg(null); try { await api.createUser(n.email.trim(), n.password, n.full_name.trim(), n.role, n.pay); setMsg(`${n.full_name} now has ${n.role} access to ${membership.farm.name}.`); setN({ email: '', password: '', full_name: '', role: 'supervisor', pay: false }); members.reload(); } catch (e: any) { setErr(e.message); } }}>Add person</button></div>
       </div>
       <SyncDevices />
     </>
+  );
+}
+
+function PayrollPrivacyCard({ ro, onSaved }: { ro: boolean; onSaved: (m: string) => void }) {
+  const { api, config } = useApp();
+  const [p, setP] = useState(config.settings.payroll ?? {});
+  const [pr, setPr] = useState(config.settings.privacy ?? {});
+  return (
+    <div className="card">
+      <h3>Payroll & attendance rules</h3>
+      <div className="grid">
+        <label className="field"><span>SDL liable</span><select disabled={ro} value={p.sdl_liable ?? 'auto'} onChange={(e) => setP({ ...p, sdl_liable: e.target.value })}><option value="auto">Automatic (above R500,000 annual payroll)</option><option value="yes">Yes — registered for SDL</option><option value="no">No — exempt</option></select></label>
+        <label className="field"><span>Flag clock-in before</span><input type="time" disabled={ro} value={p.unusual_clock_in_before ?? '05:00'} onChange={(e) => setP({ ...p, unusual_clock_in_before: e.target.value })} /></label>
+        <label className="field"><span>Flag clock-out after</span><input type="time" disabled={ro} value={p.unusual_clock_out_after ?? '20:00'} onChange={(e) => setP({ ...p, unusual_clock_out_after: e.target.value })} /></label>
+        <label className="field"><span>Flag shifts longer than (hours)</span><input type="number" disabled={ro} value={p.max_shift_hours ?? 14} onChange={(e) => setP({ ...p, max_shift_hours: Number(e.target.value) })} /></label>
+      </div>
+      {!ro && <button className="btn" onClick={async () => { await api.saveSetting('payroll', p); onSaved('Payroll rules saved'); }}>Save payroll rules</button>}
+      <h3 className="mt">Privacy (POPIA)</h3>
+      <div className="grid two">
+        <label className="field"><span>Delete attendance photos after (days)</span><input type="number" disabled={ro} value={pr.attendance_photo_retention_days ?? 1095} onChange={(e) => setPr({ ...pr, attendance_photo_retention_days: Number(e.target.value) })} /></label>
+        <label className="field"><span>Capture GPS location with attendance</span><select disabled={ro} value={pr.location_capture ? 'yes' : 'no'} onChange={(e) => setPr({ ...pr, location_capture: e.target.value === 'yes' })}><option value="no">No (default)</option><option value="yes">Yes — only if justified and employees are informed</option></select></label>
+      </div>
+      <label className="field"><span>Privacy notice shown to employees</span><textarea disabled={ro} value={pr.privacy_notice ?? ''} onChange={(e) => setPr({ ...pr, privacy_notice: e.target.value })} /></label>
+      <p className="small muted">Default retention is 3 years (BCEA s31 requires time records to be kept for 3 years). Photos are deleted automatically by the scheduled purge job; the attendance record itself is kept.</p>
+      {!ro && <button className="btn" onClick={async () => { await api.saveSetting('privacy', pr); onSaved('Privacy settings saved'); }}>Save privacy settings</button>}
+    </div>
+  );
+}
+
+function ActivitiesCard({ ro }: { ro: boolean }) {
+  const { api } = useApp();
+  const acts = useAsync(() => api.listActivities(), [api]);
+  const [name, setName] = useState('');
+  return (
+    <div className="card"><h3>Farm activities (for task allocation & labour cost)</h3>
+      <div className="row">{(acts.data ?? []).map((a) => <span key={a.id} className={'badge ' + (a.active ? 'green' : '')} style={{ cursor: ro ? 'default' : 'pointer' }} onClick={async () => { if (ro) return; await api.saveActivity({ ...a, active: !a.active }); acts.reload(); }}>{a.name}{a.active ? '' : ' (off)'}</span>)}</div>
+      {!ro && <div className="row mt"><input placeholder="New activity, e.g. Pruning" value={name} onChange={(e) => setName(e.target.value)} style={{ width: 240 }} /><button className="btn small" onClick={async () => { if (!name.trim()) return; await api.saveActivity({ code: name.toLowerCase().replace(/[^a-z0-9]+/g, '_'), name }); setName(''); acts.reload(); }}>Add</button></div>}
+    </div>
+  );
+}
+
+function StatutoryCard() {
+  const { api } = useApp();
+  const rules = useAsync(() => api.listStatutoryRules(), [api]);
+  return (
+    <div className="card"><h3>Statutory rules in use (South Africa)</h3>
+      <p className="small muted">Effective-dated: payroll for any period uses the rules that applied then. Rules marked "verify" must be checked against official sources (SARS, Department of Employment and Labour). Updated centrally by the FM360 platform administrator.</p>
+      <table className="data small"><thead><tr><th>Rule</th><th>From</th><th>Value</th><th>Source</th><th></th></tr></thead>
+        <tbody>{(rules.data ?? []).map((r) => <tr key={r.key + r.effective_from}><td>{r.key.replace('_', ' ')}</td><td>{fmtDate(r.effective_from)}</td>
+          <td style={{ maxWidth: 380 }}>{r.key === 'paye' ? `${r.value.tax_year}: ${r.value.brackets.length} brackets, primary rebate R${fmtNum(r.value.rebates.primary)}` : r.key === 'minimum_wage' ? `R${r.value.hourly}/hour` : r.key === 'uif' ? `${r.value.employee_rate * 100}% + ${r.value.employer_rate * 100}%, ceiling R${fmtNum(r.value.monthly_ceiling)}/month` : Object.entries(r.value).slice(0, 4).map(([k, v]) => `${k.replace(/_/g, ' ')}: ${v}`).join('; ')}</td>
+          <td className="small">{r.source}</td><td>{r.verified ? <span className="badge green">verified</span> : <span className="badge orange">verify</span>}</td></tr>)}</tbody></table>
+    </div>
+  );
+}
+
+function RegisterFarmCard() {
+  const { api, switchFarm } = useApp();
+  const [name, setName] = useState(''); const [crop, setCrop] = useState('macadamia'); const [loc, setLoc] = useState('');
+  const [err, setErr] = useState<string | null>(null);
+  return (
+    <div className="card"><h3>Register another farm on FM360</h3>
+      <p className="small muted">Each farm has its own blocks, employees, records and settings; data is strictly separated. You become the owner of the new farm.</p>
+      <div className="row"><input placeholder="Farm name" value={name} onChange={(e) => setName(e.target.value)} style={{ width: 220 }} />
+        <select value={crop} onChange={(e) => setCrop(e.target.value)} style={{ width: 160 }}>{['macadamia', 'pecan', 'avocado', 'citrus', 'mango', 'litchi', 'banana', 'other'].map((c) => <option key={c} value={c}>{c}</option>)}</select>
+        <input placeholder="Location" value={loc} onChange={(e) => setLoc(e.target.value)} style={{ width: 200 }} />
+        <button className="btn secondary" onClick={async () => { setErr(null); try { const id = await api.createFarm(name, crop, loc); switchFarm(id); window.location.reload(); } catch (e: any) { setErr(e.message); } }}>Register farm</button></div>
+      {err && <div className="error">{err}</div>}
+    </div>
   );
 }
 
