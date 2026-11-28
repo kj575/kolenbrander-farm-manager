@@ -82,7 +82,12 @@ export function createSupabaseApi(url: string, anonKey: string): Api {
       if (p) localStorage.setItem('fm360-profile', JSON.stringify(p));
       return p;
     },
-    onAuthChange(cb) { const { data } = sb.auth.onAuthStateChange(() => cb()); return () => data.subscription.unsubscribe(); },
+    onAuthChange(cb) {
+      // Never call other Supabase methods inside the auth callback itself (supabase-js holds a lock
+      // there and calls like getSession() would wait forever). Defer until the callback has returned.
+      const { data } = sb.auth.onAuthStateChange(() => { setTimeout(cb, 0); });
+      return () => data.subscription.unsubscribe();
+    },
 
     // ---------------- configuration ----------------
     async getConfig() {
