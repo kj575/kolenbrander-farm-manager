@@ -228,6 +228,8 @@ export function createSupabaseApi(url: string, anonKey: string): Api {
     async listEmployees() { return num(check(await from('employees').select().order('employee_no')) as any[], ['normal_hours_per_day']); },
     async saveEmployee(e) {
       const { farm_id: _f, ...row } = e as any;
+      if (row.default_location_id == null) delete row.default_location_id;   // columns added by database update 4
+      if (row.default_activity_id == null) delete row.default_activity_id;
       const exists = check(await from('employees').select('id').eq('id', e.id).maybeSingle());
       check(exists ? await from('employees').update(row).eq('id', e.id) : await from('employees').insert(row));
     },
@@ -253,14 +255,21 @@ export function createSupabaseApi(url: string, anonKey: string): Api {
     async decideException(id, ok) { check(await sb.rpc('decide_exception', { p_id: id, p_approve: ok })); },
     async listActivities() { return check(await from('activities').select().order('id')) as any; },
     async saveActivity(a) { if (a.id) check(await from('activities').update({ name: a.name, active: a.active, category: a.category }).eq('id', a.id)); else check(await from('activities').insert({ code: a.code, name: a.name, category: a.category ?? 'crop' })); },
-    async listLocations() { return check(await from('work_locations').select().order('sort_order').order('id')) as any; },
+    async listLocations() {
+      // Before database update 4 is installed the table doesn't exist yet: carry on without work places.
+      const res = await from('work_locations').select().order('sort_order').order('id');
+      if (res.error && /work_locations|does not exist|schema cache/i.test(res.error.message)) return [];
+      return check(res) as any;
+    },
     async saveLocation(l) {
       const { id, ...row } = l as any;
       if (id) check(await from('work_locations').update(row).eq('id', id)); else check(await from('work_locations').insert(row));
     },
     async listAllocations(a, b) { return num(check(await from('task_allocations').select().gte('work_date', a).lte('work_date', b)) as any[], ['hours']); },
     async addAllocation(a: any) {
-      const { error, status } = await sb.from('task_allocations').insert({ ...a, farm_id: a.farm_id ?? F(), captured_by: await uid() });
+      const row: any = { ...a, farm_id: a.farm_id ?? F(), captured_by: await uid() };
+      if (row.location_id == null) delete row.location_id;   // works before and after database update 4
+      const { error, status } = await sb.from('task_allocations').insert(row);
       if (error?.code === '23505') return; check({ data: null, error, status });
     },
     async listLeave() { return num(check(await from('leave_requests').select().order('start_date', { ascending: false })) as any[], ['days']); },
