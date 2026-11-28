@@ -19,7 +19,14 @@ const num = <T extends Record<string, any>>(rows: T[] | null, fields: string[]) 
   (rows ?? []).map((r) => { const o: any = { ...r }; for (const f of fields) if (o[f] !== null && o[f] !== undefined) o[f] = Number(o[f]); return o as T; });
 
 export function createSupabaseApi(url: string, anonKey: string): Api {
-  const sb: SupabaseClient = createClient(url, anonKey, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'fm360-auth' } });
+  const sb: SupabaseClient = createClient(url, anonKey, {
+    auth: {
+      persistSession: true, autoRefreshToken: true, storageKey: 'fm360-auth',
+      // Use a plain in-page lock instead of the browser's navigator.locks, which can hang on iOS
+      // (backgrounded tabs / home-screen apps) and leave the app stuck on "Loading…".
+      lock: async (_name: string, _timeout: number, fn: () => Promise<any>) => await fn(),
+    },
+  });
   let farm = localStorage.getItem('fm360-farm') ?? '';
   const F = () => { if (!farm) throw new Error('No farm selected'); return farm; };
   const uid = async () => (await sb.auth.getSession()).data.session?.user.id ?? null;

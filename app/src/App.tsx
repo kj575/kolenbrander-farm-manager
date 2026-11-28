@@ -7,7 +7,12 @@ import { OperatorRoutes } from './operator/OperatorApp';
 import { AdminRoutes } from './admin/AdminApp';
 import { Login } from './Login';
 
-export const APP_VERSION = '2.0.0';
+export const APP_VERSION = '2.0.2';
+
+/** Rejects if a step takes too long, so a network/auth problem shows a message instead of endless 'Loading…'. */
+function withTimeout<T>(p: Promise<T>, step: string, ms = 20000): Promise<T> {
+  return Promise.race([p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error(`${step} took longer than ${ms / 1000} seconds`)), ms))]);
+}
 export const BRAND = { name: 'Farm Manager 360', short: 'FM360', slogan: 'Complete Control. From Soil to Harvest.' };
 
 interface Ctx {
@@ -30,20 +35,27 @@ export default function App({ api }: { api: Api }) {
   const [sync, setSync] = useState({ pending: 0, failed: 0, online: navigator.onLine });
   const [loadError, setLoadError] = useState<string | null>(null);
 
+  const [startupError, setStartupError] = useState<string | null>(null);
   const loadUser = useCallback(async () => {
-    const u = await api.currentProfile().catch(() => null);
+    setStartupError(null);
+    let u: Profile | null;
+    try { u = await withTimeout(api.currentProfile(), 'Checking your login'); }
+    catch (e: any) { setStartupError(String(e?.message ?? e)); return; }
     setUser(u);
     if (!u) { setMemberships(null); return; }
-    const ms = await api.myFarms().catch(() => []);
+    let ms: Membership[];
+    try { ms = await withTimeout(api.myFarms(), 'Loading your farms'); }
+    catch (e: any) { setStartupError(String(e?.message ?? e)); return; }
     setMemberships(ms);
     const pick = ms.find((m) => m.farm.id === api.farmId()) ?? ms[0];
     if (pick) { api.setFarm(pick.farm.id); setFarmId(pick.farm.id); }
   }, [api]);
   const reloadConfig = useCallback(async () => {
     if (!farmId) return;
-    const r = await cached(`config-${farmId}`, () => api.getConfig());
+    let detail = '';
+    const r = await cached(`config-${farmId}`, () => withTimeout(api.getConfig(), 'Loading farm settings').catch((e) => { detail = String(e?.message ?? e); throw e; }));
     if (r.value) { setConfig(r.value); setFromCache(r.fromCache); setLoadError(null); }
-    else setLoadError('Could not load farm settings. Connect to the internet once to download them.');
+    else setLoadError(`Could not load farm settings. ${detail || 'Connect to the internet once to download them.'}`);
   }, [api, farmId]);
 
   useEffect(() => { loadUser(); return api.onAuthChange(loadUser); }, [api, loadUser]);
@@ -58,6 +70,14 @@ export default function App({ api }: { api: Api }) {
     return () => { stop(); off(); window.removeEventListener('online', refresh); window.removeEventListener('offline', refresh); };
   }, [api, memberships]);
 
+  if (startupError) return (
+    <div className="login"><Brand small />
+      <div className="error">FM360 could not start: {startupError}</div>
+      <p className="small muted">Check the internet connection, then try again. If it keeps happening, send a screenshot of this message.</p>
+      <div className="row"><button className="btn" onClick={() => window.location.reload()}>Try again</button>
+        <button className="btn secondary" onClick={() => { try { localStorage.removeItem('fm360-auth'); } catch { /* ignore */ } api.signOut().finally(() => window.location.reload()); }}>Sign out and retry</button></div>
+      <p className="small muted mt">Version {APP_VERSION}</p></div>
+  );
   if (user === undefined || (user && memberships === null)) return <Splash text="Loading…" />;
   if (user === null) return <><DemoBanner api={api} /><Login api={api} /></>;
   if (!memberships!.length) return (
@@ -98,7 +118,8 @@ export function Brand({ small }: { small?: boolean }) {
 }
 
 function Splash({ text, error }: { text: string; error?: boolean }) {
-  return <div className="login"><Brand small />{error ? <div className="error">{text}</div> : <div className="muted" style={{ textAlign: 'center' }}>{text}</div>}</div>;
+  return <div className="login"><Brand small />{error ? <div className="error">{text}</div> : <div className="muted" style={{ textAlign: 'center' }}>{text}</div>}
+    <p className="small muted" style={{ textAlign: 'center', marginTop: 24 }}>Version {APP_VERSION}</p></div>;
 }
 
 function DemoBanner({ api }: { api: Api }) {
