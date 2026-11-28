@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../App';
 import type { DecisionPayload } from '../data/api';
 import type { AugerCheck, IrrigationDecision, IrrigationField, ProgramWeek, Rainfall, Session } from '../data/types';
-import { FEEL_LABELS, planDay, planNotes, type DayPlan } from '../lib/irrigationPlan';
+import { FEEL_LABELS, planDay, type DayPlan } from '../lib/irrigationPlan';
 import { addDays, fmtTime, weekStart } from '../lib/format';
 import { cached, cacheGet } from '../offline/outbox';
 
@@ -41,26 +41,33 @@ export function useDayPlan(date: string, extraAugers: AugerCheck[] = []) {
   return { plan, decision: data?.decision ?? null, loaded: !!data, reload: () => setTick((t) => t + 1) };
 }
 
+export function ShiftTable({ blocks }: { blocks: { block_code: string; shift_no: number | null; minutes: number }[] }) {
+  if (!blocks.length) return null;
+  const shifts = [...new Set(blocks.map((b) => b.shift_no ?? 0))].sort((a, b) => a - b);
+  return (
+    <table className="table small" style={{ marginTop: 6 }} data-testid="shift-table">
+      <thead><tr><th>Shift</th><th>Blocks and minutes</th></tr></thead>
+      <tbody>{shifts.map((sh) => (
+        <tr key={sh}><td><b>{sh || '—'}</b></td><td>{blocks.filter((b) => (b.shift_no ?? 0) === sh).map((b) => `Block ${b.block_code.replace(/^B0?/, '')}: ${b.minutes ? b.minutes + ' min' : 'off'}`).join(' · ')}</td></tr>))}
+      </tbody>
+    </table>
+  );
+}
+
 const pct = (f: number) => (f === 1 ? 'full program' : f === 0 ? 'no water' : `${Math.round(f * 100)}%`);
 
-function FieldTable({ plan, litres, onLitres }: { plan: DayPlan; litres?: Record<string, number>; onLitres?: (code: string, v: number) => void }) {
-  const lpm = (code: string) => { const f = plan.fields.find((x) => x.field_code === code)!; return f.minutes && f.litres_per_tree ? f.litres_per_tree / f.minutes : 0.5; };
+function FieldTable({ plan }: { plan: DayPlan }) {
   return (
     <table className="table small" style={{ marginTop: 6 }}>
-      <thead><tr><th>Field</th><th>Program</th><th>Today</th><th>Minutes</th></tr></thead>
-      <tbody>{plan.fields.map((f) => {
-        const l = litres?.[f.field_code] ?? f.litres_per_tree;
-        const mins = onLitres ? (l > 0 ? Math.max(5, Math.round(l / (lpm(f.field_code) || 0.5) / 5) * 5) : 0) : f.minutes;
-        return (
-          <tr key={f.field_code}>
-            <td><b>{f.name}</b><div className="muted">{f.trees} trees{f.soil ? ` · soil ${FEEL_LABELS[f.soil].label.toLowerCase()}` : ''}</div></td>
-            <td>{f.program_litres_event ?? '—'} L{f.times_per_week < 7 ? ` (${f.times_per_week}×/wk)` : ''}</td>
-            <td>{onLitres
-              ? <input type="number" step="0.5" min="0" value={l} style={{ width: 80 }} aria-label={`Litres per tree for ${f.name}`} onChange={(e) => onLitres(f.field_code, Math.max(0, Number(e.target.value) || 0))} />
-              : f.irrigate_today ? <><b>{f.litres_per_tree} L</b> <span className="muted">({pct(f.factor)})</span></> : <b>No water</b>}</td>
-            <td>{mins ? <b>{mins} min</b> : '—'}</td>
-          </tr>);
-      })}</tbody>
+      <thead><tr><th>Field</th><th>Program</th><th>Today</th></tr></thead>
+      <tbody>{plan.fields.map((f) => (
+        <tr key={f.field_code}>
+          <td><b>{f.name}</b><div className="muted">{f.trees} trees{f.soil ? ` · soil ${FEEL_LABELS[f.soil].label.toLowerCase()}` : ''}</div></td>
+          <td>{f.program_litres_event ?? '—'} L{f.times_per_week < 7 ? ` (${f.times_per_week}×/wk)` : ''}</td>
+          <td>{f.irrigate_today ? <><b>{f.litres_per_tree} L</b> <span className="muted">({pct(f.factor)})</span></> : <b>No water</b>}</td>
+        </tr>))}
+        <tr><td><b>All blocks (average)</b></td><td></td><td><b>{plan.litres_per_tree} L → {plan.minutes_per_block ? `${plan.minutes_per_block} min` : 'no irrigation'}</b></td></tr>
+      </tbody>
     </table>
   );
 }
@@ -70,7 +77,7 @@ export function ProgramApprovalCard({ date }: { date: string }) {
   const { api, config, membership } = useApp();
   const { plan, decision, loaded, reload } = useDayPlan(date);
   const [mode, setMode] = useState<'view' | 'adjust'>('view');
-  const [litres, setLitres] = useState<Record<string, number>>({});
+  const [mins, setMins] = useState(0);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -82,21 +89,15 @@ export function ProgramApprovalCard({ date }: { date: string }) {
   const submit = async (status: DecisionPayload['status']) => {
     setBusy(true); setErr(null);
     try {
-      let fields = plan.fields.map((f) => ({ field_code: f.field_code, name: f.name, trees: f.trees, litres_per_tree: f.litres_per_tree, minutes: f.minutes }));
-      if (status === 'adjusted') fields = fields.map((f) => {
-        const l = litres[f.field_code] ?? f.litres_per_tree; const lpm = f.minutes && f.litres_per_tree ? f.litres_per_tree / f.minutes : 0.5;
-        return { ...f, litres_per_tree: l, minutes: l > 0 ? Math.max(5, Math.round(l / lpm / 5) * 5) : 0 };
-      });
-      if (status === 'skipped') fields = fields.map((f) => ({ ...f, litres_per_tree: 0, minutes: 0 }));
-      const on = fields.filter((f) => f.minutes > 0); const trees = on.reduce((t, f) => t + (f.trees || 1), 0);
-      const lt = trees ? Math.round(on.reduce((t, f) => t + f.litres_per_tree * (f.trees || 1), 0) / trees * 10) / 10 : null;
-      const mins = trees ? Math.round(on.reduce((t, f) => t + f.minutes * (f.trees || 1), 0) / trees / 5) * 5 : null;
-      const notes = status === 'skipped' ? null : fields.map((f) => f.minutes ? `${f.name}: ${f.minutes} min (${f.litres_per_tree} L/tree)` : `${f.name}: no irrigation`).join(' · ');
+      const m = status === 'skipped' ? 0 : status === 'adjusted' ? mins : plan.minutes_per_block;
+      const lt = m ? Math.round((m * plan.lph_per_tree / 60) * 10) / 10 : null;
+      const fields = plan.fields.map((f) => ({ field_code: f.field_code, name: f.name, trees: f.trees, litres_per_tree: f.litres_per_tree }));
+      const notes = status === 'skipped' ? null : `All blocks ${m} min (about ${lt} L per tree)`;
       await api.approveIrrigationDecision({
         decision_date: date, status, title: status === 'skipped' ? 'No irrigation today' : 'Irrigation program (approved)',
-        minutes_per_block: status === 'skipped' ? null : mins, blocks_simultaneous: simul, target_litres_per_tree: status === 'skipped' ? null : lt,
+        minutes_per_block: status === 'skipped' ? null : m, blocks_simultaneous: simul, block_minutes: null, block_codes: [], target_litres_per_tree: status === 'skipped' ? null : lt,
         special_notes: [notes, note.trim() || null].filter(Boolean).join(' — ') || null, note: note.trim() || null,
-        proposal: plan, final: { fields, litres_per_tree: lt, minutes_per_block: mins },
+        proposal: plan, final: { fields, litres_per_tree: lt, minutes_per_block: m },
       });
       setMode('view'); setNote(''); reload();
     } catch (e: any) { setErr(e.message ?? String(e)); } finally { setBusy(false); }
@@ -112,9 +113,15 @@ export function ProgramApprovalCard({ date }: { date: string }) {
       {!plan.available ? <p className="muted">{plan.warnings[0]}</p> : (
         <>
           <p style={{ margin: '6px 0' }}>{plan.irrigate
-            ? <>Program says <b>{plan.minutes_per_block} min per block</b> (about <b>{plan.litres_per_tree} L per tree</b>).</>
+            ? <>Program says <b>{plan.minutes_per_block} min for every block</b> (about <b>{plan.litres_per_tree} L per tree</b>).</>
             : <><b>No irrigation needed today.</b></>}</p>
-          <FieldTable plan={plan} litres={mode === 'adjust' ? litres : undefined} onLitres={mode === 'adjust' ? (c, v) => setLitres({ ...litres, [c]: v }) : undefined} />
+          <FieldTable plan={plan} />
+          {mode === 'adjust' && (
+            <div className="notice mt row" style={{ alignItems: 'center' }}>
+              <span>Minutes for every block</span>
+              <input type="number" min={0} step={5} value={mins} style={{ width: 90 }} aria-label="Minutes for every block" onChange={(e) => setMins(Math.max(0, Number(e.target.value) || 0))} />
+              <span className="muted">≈ {Math.round(mins * plan.lph_per_tree / 6) / 10} L per tree</span>
+            </div>)}
           <ul className="small" style={{ paddingLeft: 18, margin: '6px 0' }}>
             {[...plan.reasons, ...plan.fields.flatMap((f) => f.reasons.map((r) => `${f.name}: ${r}`))].map((r, i) => <li key={i}>{r}</li>)}
           </ul>
@@ -126,7 +133,7 @@ export function ProgramApprovalCard({ date }: { date: string }) {
               <div className="row mt">
                 {mode === 'view' ? <>
                   <button className="btn" disabled={busy} onClick={() => submit(plan.irrigate ? 'approved' : 'skipped')}>✓ {plan.irrigate ? 'Approve' : 'Approve no irrigation'}</button>
-                  <button className="btn secondary" disabled={busy} onClick={() => { setLitres(Object.fromEntries(plan.fields.map((f) => [f.field_code, f.litres_per_tree || f.program_litres_event || 0]))); setMode('adjust'); }}>✎ Adjust</button>
+                  <button className="btn secondary" disabled={busy} onClick={() => { setMins(plan.minutes_per_block || 30); setMode('adjust'); }}>✎ Adjust</button>
                   {plan.irrigate && <button className="btn secondary" disabled={busy} onClick={() => submit('skipped')}>⛔ Skip today</button>}
                 </> : <>
                   <button className="btn" disabled={busy} onClick={() => submit('adjusted')}>✓ Approve adjusted</button>
@@ -159,8 +166,7 @@ export function LevyProgramCard({ onAuger, approvedInstructionId }: { onAuger: (
       ) : (
         <h2 style={{ margin: '4px 0' }}>⏳ Waiting for approval</h2>
       )}
-      {!decision && <p style={{ margin: '4px 0' }}>{plan.irrigate ? <>Program says about <b>{plan.minutes_per_block} min per block</b>.</> : <>Program says <b>no irrigation</b> today.</>} Management will approve it on their phone; the instruction then appears below.</p>}
-      {!decision && plan.irrigate && <p className="small muted" style={{ margin: '4px 0' }}>{planNotes(plan)}</p>}
+      {!decision && <p style={{ margin: '4px 0' }}>{plan.irrigate ? <>Program says <b>{plan.minutes_per_block} min for every block</b> (about {plan.litres_per_tree} L per tree).</> : <>Program says <b>no irrigation</b> today.</>} Management will approve it on their phone; the instruction then appears below.</p>}
       <button className={'btn ' + (checkedToday ? 'secondary' : 'blue')} style={{ width: '100%', padding: 12 }} onClick={onAuger}>
         🖐 {checkedToday ? 'Soil checked today — check again' : 'Do the soil check (auger)'}
       </button>

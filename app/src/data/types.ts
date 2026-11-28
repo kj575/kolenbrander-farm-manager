@@ -24,6 +24,7 @@ export interface Variety { id: number; code: string; name: string }
 export interface Block {
   id: string; block_code: string; name: string; variety_id: number | null; hectares: number; trees: number;
   sort_order: number; effective_from: string; effective_to: string | null; notes?: string | null;
+  field_code?: string | null; design_flow_lph?: number | null; design_pressure_m?: number | null; laterals?: number | null; shift_no?: number | null;
 }
 export interface Target {
   id: string; effective_from: string; litres_per_tree: number; green_min_pct: number; green_max_pct: number;
@@ -79,6 +80,7 @@ export interface Instruction {
   minutes_per_block: number | null; blocks_simultaneous: number; target_litres_per_tree: number | null;
   suspended: boolean; suspension_reason: string | null; checklist: string[]; special_notes: string | null;
   cancelled: boolean; created_at?: string;
+  block_minutes?: Record<string, number> | null;   // per block; falls back to minutes_per_block
 }
 export interface InstructionAck {
   instruction_id: string; user_id: string; received_at: string; completed_at: string | null; completion_note: string | null;
@@ -184,4 +186,19 @@ export interface IrrigationDecision {
 export interface IrrigationRules {
   emitter_lph: number; skip_rain_mm_48h: number; reduce_rain_mm_48h: number; reduce_factor: number;
   auger_wet: number; auger_moist: number; auger_slightly_moist: number; auger_dry: number; auger_valid_days: number; tree_area_m2: number;
+}
+
+// ---------------------------------------------------------------------
+// Crop protection: spray program and spray records
+// ---------------------------------------------------------------------
+export interface SprayProduct {
+  id: number; step_id: number; sort_order: number; active_ingredient: string | null; trade_name: string; moa_group: string | null; phi_days: number | null;
+  action: string | null; target: string | null; dose: number; dose_unit: 'per_100l' | 'per_ha'; unit_confirmed: boolean; price_per_unit: number | null; option_note: string | null;
+}
+export interface SprayStep { id: number; program_id: number; step_no: number; growth_stage: string; planned_from: string | null; notes: string | null; products: SprayProduct[] }
+export interface SprayProgram { id: number; name: string; season: string | null; water_l_per_ha: number; source: string | null; notes: string | null; active: boolean; steps: SprayStep[] }
+export interface SprayApplication {
+  id: string; step_id: number | null; applied_on: string; block_codes: string[]; hectares: number | null; water_litres: number | null;
+  products: { trade_name: string; quantity: number; unit: string; phi_days: number | null }[]; sprayed_by: string | null; wind: string | null; notes: string | null;
+  photo_path: string | null; recorded_by?: string | null; created_at?: string;
 }

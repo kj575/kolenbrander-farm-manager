@@ -2,7 +2,7 @@ import type {
   Activity, AttendanceCorrection, AttendanceException, AttendanceSession, BankDetails, Employee, EmployeeConfidential, EmployeeTerms,
   LeaveAdjustment, LeaveRequest, Member, WorkLocation, Membership, PayrollItem, PayrollLineRow, PayrollRun, PayrollStatus, StatutoryRule, TaskAllocation,
   Alert, AuditEntry, Block, DailyReport, DeviceStatus, FarmConfig, ImportCandidate, ImportMessage, Instruction,
-  InstructionAck, Meter, AugerCheck, IrrigationDecision, IrrigationField, ProgramWeek, MeterReading, Problem, Profile, Rainfall, Session, Target,
+  InstructionAck, Meter, AugerCheck, SprayApplication, SprayProgram, IrrigationDecision, IrrigationField, ProgramWeek, MeterReading, Problem, Profile, Rainfall, Session, Target,
 } from './types';
 
 export interface SessionPayload {
@@ -24,6 +24,7 @@ export interface ReportPayload {
 export interface DecisionPayload {
   decision_date: string; status: 'approved' | 'adjusted' | 'skipped'; title: string; minutes_per_block: number | null; blocks_simultaneous?: number;
   target_litres_per_tree: number | null; special_notes: string | null; note?: string | null; proposal: unknown; final: unknown; checklist?: string[];
+  block_minutes?: Record<string, number> | null; block_codes?: string[];
 }
 
 /** Thrown for errors the server will never accept (validation, permissions). Network errors are plain Error. */
@@ -141,5 +142,10 @@ export interface Api {
   addAugerCheck(c: AugerCheck): Promise<void>;
   listDecisions(from: string, to: string): Promise<IrrigationDecision[]>;
   approveIrrigationDecision(p: DecisionPayload): Promise<string>;
+  // crop protection
+  getSprayProgram(): Promise<SprayProgram | null>;
+  saveSprayStep(id: number, changes: { planned_from?: string | null; notes?: string | null }): Promise<void>;
+  listSprayApplications(from: string, to: string): Promise<SprayApplication[]>;
+  addSprayApplication(a: SprayApplication): Promise<void>;
   assistant(messages: unknown[]): Promise<{ content: any[]; stop_reason: string }>;
 }

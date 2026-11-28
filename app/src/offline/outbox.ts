@@ -8,7 +8,7 @@
 import { createStore, del, entries, get, set } from 'idb-keyval';
 import type { Api, ReportPayload, SessionPayload } from '../data/api';
 import type { AttendancePayload } from '../data/api';
-import type { AugerCheck, AttendanceCorrection, AttendanceException, Problem, Rainfall, TaskAllocation } from '../data/types';
+import type { AugerCheck, SprayApplication, AttendanceCorrection, AttendanceException, Problem, Rainfall, TaskAllocation } from '../data/types';
 import { uuid } from '../lib/format';
 
 export type OutboxOp =
@@ -22,7 +22,8 @@ export type OutboxOp =
   | { kind: 'exception'; payload: Omit<AttendanceException, 'status'> }
   | { kind: 'allocation'; payload: TaskAllocation }
   | { kind: 'correction'; payload: Omit<AttendanceCorrection, 'status' | 'requested_at'> }
-  | { kind: 'auger'; payload: AugerCheck };
+  | { kind: 'auger'; payload: AugerCheck }
+  | { kind: 'spray'; payload: SprayApplication };
 
 export interface OutboxItem { key: string; seq: number; createdAt: string; op: OutboxOp; attempts: number; lastError: string | null; failed: boolean; label: string; farmId?: string }
 
@@ -52,6 +53,7 @@ function labelOf(op: OutboxOp): string {
     case 'allocation': return 'Task allocation';
     case 'correction': return 'Attendance correction request';
     case 'auger': return 'Soil moisture check';
+    case 'spray': return 'Spray record';
   }
 }
 
@@ -98,6 +100,7 @@ async function execute(api: Api, op: OutboxOp) {
     case 'allocation': return api.addAllocation(op.payload);
     case 'correction': return api.requestCorrection(op.payload);
     case 'auger': return api.addAugerCheck(op.payload);
+    case 'spray': return api.addSprayApplication(op.payload);
   }
 }
 

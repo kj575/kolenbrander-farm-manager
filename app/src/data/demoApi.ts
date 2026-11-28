@@ -9,9 +9,10 @@ import type {
   Activity, WorkLocation, AttendanceCorrection, AttendanceException, AttendanceSession, Employee, EmployeeConfidential, EmployeeTerms, LeaveAdjustment,
   LeaveRequest, PayrollItem, PayrollLineRow, PayrollRun, Block, DailyReport, FarmConfig, ImportCandidate, ImportMessage, Instruction, InstructionAck, Meter, MeterReading,
   Problem, Profile, Rainfall, Session, Target, AuditEntry, DeviceStatus,
-  AugerCheck, IrrigationDecision, IrrigationField, ProgramWeek,
+  AugerCheck, IrrigationDecision, IrrigationField, ProgramWeek, SprayApplication, SprayProgram,
 } from './types';
 import { DEMO_PROGRAM } from './demoProgram';
+import { demoSprayProgram } from './demoSpray';
 import { blockOn, instructionOn, targetOn } from '../lib/calc';
 import { saDate, uuid } from '../lib/format';
 import { ZA_RULES } from '../lib/statutory';
@@ -23,6 +24,8 @@ interface DemoDb {
   candidates: ImportCandidate[]; messages: ImportMessage[]; photos: Record<string, string>; meterReadings: MeterReading[];
   devices: DeviceStatus[]; currentUser: string | null;
   irr?: { fields: IrrigationField[]; weeks: ProgramWeek[]; augers: AugerCheck[]; decisions: IrrigationDecision[] };
+  spray?: { program: SprayProgram; applications: SprayApplication[] };
+  layoutV?: number;
   hr: { employees: Employee[]; confidential: EmployeeConfidential[]; terms: EmployeeTerms[]; attendance: AttendanceSession[]; exceptions: AttendanceException[];
         corrections: AttendanceCorrection[]; activities: Activity[]; locations?: WorkLocation[]; allocations: any[]; leave: LeaveRequest[]; leaveAdj: LeaveAdjustment[]; items: PayrollItem[];
         runs: PayrollRun[]; lines: PayrollLineRow[] };
@@ -125,6 +128,17 @@ export function createDemoApi(): Api {
     weeks: DEMO_PROGRAM, augers: [], decisions: [] };
   db.config.settings.irrigation_rules ??= { emitter_lph: 30, skip_rain_mm_48h: 15, reduce_rain_mm_48h: 6, reduce_factor: 0.5, auger_wet: 0, auger_moist: 0.5, auger_slightly_moist: 1, auger_dry: 1, auger_valid_days: 2, tree_area_m2: 32 };
   const irr = () => db.irr!;
+  db.spray ??= { program: demoSprayProgram(), applications: [] };
+  db.config.settings.spray ??= { tank_litres: 1000 };
+  if ((db.layoutV ?? 0) < 2) {   // real block layout (Mabili Irrigation design): area, trees, design flow, shift, field
+    const L: Record<string, [number, number, number, number, string, string]> = {
+      B01: [1.10, 335, 23049.6, 1, 'MAC816', '816'], B02: [0.96, 293, 19005.3, 2, 'MAC816', '816'], B03: [0.96, 293, 18348.5, 3, 'MAC816', '816'], B04: [0.96, 293, 18713.0, 4, 'A4MID', 'A4'],
+      B05: [0.96, 293, 18408.8, 5, 'A4MID', 'A4'], B06: [0.53, 161, 11554.1, 2, 'MAC816', '816'], B07: [0.70, 213, 14284.1, 3, 'MAC816', '816'], B08: [0.87, 265, 18655.0, 4, 'A4MID', 'A4'],
+      B09: [1.11, 338, 23362.1, 5, 'A4MID', 'A4'], B10: [0.64, 195, 12819.9, 6, 'A4', 'A4'], B11: [0.71, 216, 14219.0, 6, 'A4', 'A4'], B12: [0.74, 225, 15254.3, 6, 'A4', 'A4'] };
+    for (const b of db.config.blocks) { const x = L[b.block_code]; if (!x || b.effective_to) continue;
+      Object.assign(b, { hectares: x[0], trees: x[1], design_flow_lph: x[2], shift_no: x[3], field_code: x[4], variety_id: x[5] === 'A4' ? 1 : 2 }); }
+    db.layoutV = 2;
+  }
   const listeners = new Set<() => void>();
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { /* quota */ } };
   save();
@@ -442,7 +456,7 @@ export function createDemoApi(): Api {
       const ex = irr().decisions.find((d) => d.decision_date === p.decision_date);
       if (ex?.instruction_id) { const old = db.instructions.find((i) => i.id === ex.instruction_id); if (old) old.cancelled = true; }
       const id = uuid();
-      db.instructions.push({ id, title: p.title, valid_from: p.decision_date, valid_to: p.decision_date, block_codes: [], minutes_per_block: p.minutes_per_block,
+      db.instructions.push({ id, title: p.title, valid_from: p.decision_date, valid_to: p.decision_date, block_codes: p.block_codes ?? [], minutes_per_block: p.minutes_per_block, block_minutes: p.block_minutes ?? null,
         blocks_simultaneous: p.blocks_simultaneous ?? 2, target_litres_per_tree: p.target_litres_per_tree, suspended: p.status === 'skipped',
         suspension_reason: p.status === 'skipped' ? (p.note || 'No irrigation today (approved by management)') : null, checklist: p.checklist ?? [], special_notes: p.special_notes,
         cancelled: false, created_at: new Date().toISOString() });
@@ -450,6 +464,10 @@ export function createDemoApi(): Api {
       irr().decisions = [...irr().decisions.filter((x) => x.decision_date !== p.decision_date), d];
       save(); return id;
     },
+    async getSprayProgram() { return delay(db.spray!.program); },
+    async saveSprayStep(id, ch) { requireAdmin(); const st = db.spray!.program.steps.find((x) => x.id === id); if (st) Object.assign(st, ch); save(); },
+    async listSprayApplications(a, b) { return delay(db.spray!.applications.filter((x) => x.applied_on >= a && x.applied_on <= b).sort((x, y) => y.applied_on.localeCompare(x.applied_on))); },
+    async addSprayApplication(x) { if (!me()) throw new PermanentError('Not signed in'); if (!db.spray!.applications.some((y) => y.id === x.id)) db.spray!.applications.push({ ...x, recorded_by: db.currentUser }); save(); },
     async assistant() { throw new PermanentError('The AI assistant needs the live FM360 server (Supabase "assistant" function and an Anthropic API key). It is not available in demo mode.'); },
   };
   return api;

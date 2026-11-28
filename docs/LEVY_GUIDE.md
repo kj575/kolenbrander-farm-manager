@@ -44,8 +44,8 @@ times and the reason. The boss must approve it. You cannot change or delete atte
    0–20, 20–40 and 40–60 cm (Dry / Slightly moist / Moist / Wet). Add a photo or a short video if you like, then
    **SAVE SOIL CHECK**. You don't need to send a WhatsApp video any more.
 3. The card says **⏳ Waiting for approval** until management approves on their phone. Then it says
-   **✅ Approved — go ahead**, and today's instruction underneath shows the minutes per block, plus the minutes
-   per field in the note. If it says **⛔ No irrigation today — approved**, don't irrigate.
+   **✅ Approved — go ahead**, and today's instruction underneath shows the minutes for each block, shift by shift
+   (Shift 1 = block 1 · 2 = blocks 2+6 · 3 = 3+7 · 4 = 4+8 · 5 = 5+9 · 6 = 10+11+12). START IRRIGATION fills them in. If it says **⛔ No irrigation today — approved**, don't irrigate.
 
 ## Every irrigation
 
@@ -81,6 +81,12 @@ together for the day.
 ## No irrigation today
 Press **NO IRRIGATION TODAY**, choose why (rain, maintenance, no water,
 instruction from the boss…) and press **SAVE**.
+
+## Spraying
+
+Tap **🧪 Spraying**. The next spray in Martin's program is chosen. Tick the blocks you will spray: the app shows how
+much water you need, how many tanks, and **how much of each product goes into one tank**. After spraying, fill in the
+date, who sprayed and the wind, and tap **Record spray done**. It works without signal.
 
 ## Rain
 Press **Rainfall**, type the millimetres in the gauge, take a photo if you can,

@@ -7,7 +7,7 @@
 // =====================================================================
 import type { AugerCheck, Block, IrrigationField, IrrigationRules, ProgramWeek, Rainfall, Session, SoilFeel } from '../data/types';
 import { addDays, weekStart } from './format';
-import { blockOn, round } from './calc';
+import { blockOn, blocksOn, round } from './calc';
 
 export const DEFAULT_RULES: IrrigationRules = {
   emitter_lph: 30, skip_rain_mm_48h: 15, reduce_rain_mm_48h: 6, reduce_factor: 0.5,
@@ -30,15 +30,16 @@ export interface FieldPlan {
   factor: number;                         // 0 = skip, 0.5 = half, 1 = full program
   irrigate_today: boolean;
   litres_per_tree: number;                // recommended for today
-  minutes: number;                        // run time per valve/block for this field
+  minutes: number;                        // what this field alone would need (information only)
   soil: SoilFeel | null;
   reasons: string[];
 }
 export interface DayPlan {
   date: string; available: boolean; irrigate: boolean;
   fields: FieldPlan[];
-  litres_per_tree: number;                // tree-weighted, for the day's target
-  minutes_per_block: number;              // tree-weighted average (until blocks are linked to fields)
+  litres_per_tree: number;                // tree-weighted average over the fields — every block gets this
+  minutes_per_block: number;              // the same for every block
+  lph_per_tree: number;                   // litres per tree per hour used to turn litres into minutes
   rain_mm_48h: number; reasons: string[]; warnings: string[];
 }
 
@@ -86,8 +87,14 @@ export function planDay(inp: PlanInput): DayPlan {
   const irrigatedDays = new Set(inp.sessions.filter((s) => s.status === 'completed' && s.farm_date >= mon && s.farm_date < date).map((s) => s.farm_date));
   const irrigatedYesterday = irrigatedDays.has(addDays(date, -1));
 
+  // The whole orchard gets the same minutes (the system gives every block the same litres per tree per minute).
+  // Litres per tree per hour: from the irrigation design of the blocks when known, else the program's emitter.
+  const layout = blocksOn(inp.blocks, date).filter((b) => b.design_flow_lph && b.trees > 0);
+  const f0 = inp.fields[0];
+  const designLph = layout.length ? layout.reduce((t, b) => t + b.design_flow_lph!, 0) / layout.reduce((t, b) => t + b.trees, 0) : null;
+  const lph = designLph ?? (f0?.emitter_lph || r.emitter_lph) * (f0?.emitters_per_tree || 1);
+  const toMinutes = (l: number) => (l > 0 ? Math.max(5, Math.round((l / lph) * 60 / 5) * 5) : 0);
   const fields: FieldPlan[] = inp.fields.filter((f) => f.active).sort((a, b) => a.sort_order - b.sort_order).map((f) => {
-    const lpm = (f.emitter_lph || r.emitter_lph) * (f.emitters_per_tree || 1) / 60;   // litres per tree per minute
     const w = programWeekFor(inp.weeks, f.code, date);
     const fr: string[] = [];
     if (!w) return { field_code: f.code, name: f.name, trees: f.trees ?? 0, week_start: null, times_per_week: 7, program_litres_day: null, program_litres_event: null,
@@ -115,42 +122,56 @@ export function planDay(inp: PlanInput): DayPlan {
       else fr.push(`Auger ${a!.check_date}: root zone ${FEEL_LABELS[soil].label.toLowerCase()} → keep the program`);
     }
     const litres = factor > 0 ? round(Math.round((perEvent * factor) * 2) / 2, 1) : 0;
-    const minutes = litres > 0 ? Math.max(5, Math.round(litres / lpm / 5) * 5) : 0;
+    const minutes = toMinutes(litres);
     return { field_code: f.code, name: f.name, trees: f.trees ?? 0, week_start: w.week_start, times_per_week: w.times_per_week,
       program_litres_day: w.litres_excl_rain, program_litres_event: perEvent, factor, irrigate_today: litres > 0, litres_per_tree: litres, minutes, soil, reasons: fr };
   });
 
   const avail = fields.some((f) => f.week_start);
-  const on = fields.filter((f) => f.irrigate_today);
-  const trees = on.reduce((t, f) => t + (f.trees || 1), 0);
-  const litres = trees ? round(on.reduce((t, f) => t + f.litres_per_tree * (f.trees || 1), 0) / trees, 1) : 0;
-  const minutes = trees ? Math.round(on.reduce((t, f) => t + f.minutes * (f.trees || 1), 0) / trees / 5) * 5 : 0;
+  // Average over the program's fields (tree-weighted), because all blocks get the same water
+  const prog = fields.filter((f) => f.week_start);
+  const trees = prog.reduce((t, f) => t + (f.trees || 1), 0);
+  const litres = trees ? round(Math.round((prog.reduce((t, f) => t + f.litres_per_tree * (f.trees || 1), 0) / trees) * 2) / 2, 1) : 0;
+  const minutes = toMinutes(litres);
+  if (litres > 0) reasons.push(`Same water for all blocks: average ${litres} L per tree ÷ ${round(lph, 1)} L/h per tree${designLph ? ' (irrigation design, all blocks)' : ''} = ${minutes} min per block`);
+  if (designLph && litres > 0 && f0) {
+    const pw = prog.map((f) => programWeekFor(inp.weeks, f.field_code, date)!).filter(Boolean);
+    const progMin = pw.length ? Math.round(pw.reduce((t, w) => t + w.minutes_excl_rain, 0) / pw.length) : null;
+    if (progMin) reasons.push(`The program's ${progMin} min assumes ${f0.emitter_lph || r.emitter_lph} L/h per tree; your sprinklers give about ${Math.round(lph)} L/h, so the time is shorter for the same litres`);
+  }
   if (!avail) warnings.push('No irrigation program loaded for this week — load the advisor\'s new program in Farm settings.');
   if (avail && !inp.augers.some((c) => c.check_date > addDays(date, -r.auger_valid_days) && c.check_date <= date))
     warnings.push(`No auger check in the last ${r.auger_valid_days} day(s) — ask Levy to check the soil before irrigating.`);
   const flow = flowCheck(inp.sessions, inp.blocks, date, (inp.fields[0]?.emitter_lph || r.emitter_lph) / 60);
   if (flow.warning) warnings.push(flow.warning);
-  return { date, available: avail, irrigate: on.length > 0, fields, litres_per_tree: litres, minutes_per_block: minutes, rain_mm_48h: rain48, reasons, warnings };
+  return { date, available: avail, irrigate: litres > 0, fields, litres_per_tree: litres, minutes_per_block: minutes, lph_per_tree: round(lph, 1), rain_mm_48h: rain48, reasons, warnings };
 }
 
 /** Compares the meter's litres per tree per minute (last 14 days) with the design emitter rate. */
 export function flowCheck(sessions: Session[], blocks: Block[], date: string, designLpm: number): { measuredLpm: number | null; ratio: number | null; warning: string | null } {
-  let litres = 0; let treeMinutes = 0;
+  let litres = 0; let treeMinutes = 0; let expected = 0; let allDesign = true;
   for (const s of sessions) {
     if (s.status !== 'completed' || s.closing_reading == null || s.farm_date < addDays(date, -14) || s.farm_date >= date) continue;
-    const tm = s.blocks.filter((b) => b.completed).reduce((t, b) => t + (b.actual_minutes ?? b.planned_minutes ?? 0) * (b.trees_snapshot ?? blockOn(blocks, b.block_code, s.farm_date)?.trees ?? 0), 0);
+    let tm = 0; let ex = 0;
+    for (const b of s.blocks.filter((x) => x.completed)) {
+      const mins = b.actual_minutes ?? b.planned_minutes ?? 0; const blk = blockOn(blocks, b.block_code, s.farm_date);
+      const trees = b.trees_snapshot ?? blk?.trees ?? 0;
+      tm += mins * trees;
+      if (blk?.design_flow_lph) ex += blk.design_flow_lph * mins / 60; else { allDesign = false; ex += trees * mins * designLpm; }
+    }
     if (!tm) continue;
-    litres += (s.closing_reading - s.opening_reading) * 1000; treeMinutes += tm;
+    litres += (s.closing_reading - s.opening_reading) * 1000; treeMinutes += tm; expected += ex;
   }
   if (!treeMinutes || litres <= 0) return { measuredLpm: null, ratio: null, warning: null };
-  const m = round(litres / treeMinutes, 2); const ratio = round(m / designLpm, 2);
+  const m = round(litres / treeMinutes, 2); const ratio = round(litres / expected, 2);
+  const basis = allDesign ? `the irrigation design expects ${round(expected / treeMinutes, 2)}` : `the program assumes ${round(designLpm, 2)} (${Math.round(designLpm * 60)} L/h drippers)`;
   const warning = ratio > 1.25 || ratio < 0.75
-    ? `The meter shows ${m} L per tree per minute, but the program assumes ${round(designLpm, 2)} (${Math.round(designLpm * 60)} L/h drippers) — ${ratio > 1 ? 'trees may be getting more water than the program' : 'trees may be getting less water than the program'} (×${ratio}). Do a bucket test on a few drippers.`
+    ? `The meter shows ${m} L per tree per minute, but ${basis} — ${ratio > 1 ? 'trees may be getting more water than planned' : 'trees may be getting less water than planned (blocked sprinklers, low pressure or leaks?)'} (×${ratio}). Do a bucket test on a few sprinklers.`
     : null;
   return { measuredLpm: m, ratio, warning };
 }
 
 /** Text Levy sees under the instruction. */
 export function planNotes(p: DayPlan): string {
-  return p.fields.map((f) => f.irrigate_today ? `${f.name}: ${f.minutes} min (${f.litres_per_tree} L/tree)` : `${f.name}: no irrigation`).join(' · ');
+  return p.irrigate ? `All blocks ${p.minutes_per_block} min (about ${p.litres_per_tree} L per tree)` : 'No irrigation'
 }

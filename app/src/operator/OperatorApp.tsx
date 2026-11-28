@@ -8,7 +8,8 @@ import { cached, cacheDel, cacheGet, cacheSet, deviceId, enqueue, listOutbox, re
 import { PhotoCapture, Stepper } from '../components/common';
 import { AttendanceScreen, AttendanceTile, TasksScreen } from './Attendance';
 import { AugerScreen } from './Auger';
-import { LevyProgramCard } from '../components/ProgramCard';
+import { SprayScreen } from '../components/Spray';
+import { LevyProgramCard, ShiftTable } from '../components/ProgramCard';
 
 // ---------------------------------------------------------------------
 // Local state helpers (everything works without signal)
@@ -71,16 +72,19 @@ export function OperatorRoutes() {
         <Route path="attendance" element={<AttendanceScreen />} />
         <Route path="tasks" element={<TasksScreen />} />
         <Route path="auger" element={<AugerScreen />} />
+        <Route path="spray" element={<SprayRoute />} />
       </Routes>
     </div>
   );
 }
 
+function SprayRoute() { const nav = useNavigate(); return <SprayScreen onBack={() => nav('/levy')} />; }
+
 // ---------------------------------------------------------------------
 // Home
 // ---------------------------------------------------------------------
 function Home() {
-  const { api, profile } = useApp();
+  const { api, profile, config } = useApp();
   const nav = useNavigate();
   const today = saDate();
   const [active, setActive] = useState<Session | null | undefined>(undefined);
@@ -131,12 +135,14 @@ function Home() {
           {instr.suspended ? <p>{instr.suspension_reason || 'Do not irrigate.'}</p> : (
             <ul style={{ paddingLeft: 20, margin: '6px 0' }}>
               <li>{instr.block_codes.length ? `Blocks ${instr.block_codes.join(', ')}` : 'All blocks'}</li>
-              {instr.minutes_per_block != null && <li><b>{instr.minutes_per_block} minutes</b> per block</li>}
+              {instr.block_minutes ? <li>Minutes <b>for each block</b> — see the shifts below</li>
+                : instr.minutes_per_block != null && <li><b>{instr.minutes_per_block} minutes</b> per block</li>}
               <li>{instr.blocks_simultaneous} block{instr.blocks_simultaneous > 1 ? 's' : ''} at the same time</li>
               {instr.checklist.map((c) => <li key={c}>{c}</li>)}
             </ul>
           )}
-          {instr.special_notes && <p><b>Note:</b> {instr.special_notes}</p>}
+          {!instr.suspended && instr.block_minutes && <ShiftTable blocks={Object.entries(instr.block_minutes).map(([block_code, minutes]) => ({ block_code, minutes: Number(minutes), shift_no: config.blocks.find((b) => b.block_code === block_code && !b.effective_to)?.shift_no ?? null }))} />}
+          {instr.special_notes && !instr.block_minutes && <p><b>Note:</b> {instr.special_notes}</p>}
           {!ack ? <button className="btn blue" style={{ width: '100%', padding: 14 }} onClick={() => ackNow(false)}>✓ I HAVE READ THIS</button>
             : !ack.completed_at ? <div className="row"><span className="badge green">Received {fmtTime(ack.received_at)}</span><div className="spacer" style={{ flex: 1 }} />
                 <button className="btn secondary small" onClick={() => ackNow(true)}>Mark instruction completed</button></div>
@@ -164,6 +170,7 @@ function Home() {
       <div className="op-tiles">
         <button className="big-btn white" onClick={() => nav('/levy/tasks')}>🧑‍🌾 Daily tasks</button>
         <button className="big-btn white" onClick={() => nav('/levy/rain')}>🌧 Rainfall</button>
+        <button className="big-btn white" onClick={() => nav('/levy/spray')}>🧪 Spraying</button>
         <button className="big-btn white" onClick={() => nav('/levy/problem')}>⚠ Report problem</button>
         <button className="big-btn white" onClick={() => nav('/levy/none')}>NO IRRIGATION TODAY</button>
         <button className="big-btn white" onClick={() => nav('/levy/history')}>My submissions</button>
@@ -205,8 +212,10 @@ function Start() {
   const [simul, setSimul] = useState<number>(defaults.blocks_simultaneous ?? 2);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [perBlock, setPerBlock] = useState<Record<string, number> | null>(null);   // from the approved program
 
   useEffect(() => { if (meter) lastKnownClosing(api, meter.id).then(setPrev); }, [api, meter]);
+  useEffect(() => { setPerBlock(instr?.block_minutes && !instr.suspended ? Object.fromEntries(Object.entries(instr.block_minutes).map(([k, v]) => [k, Number(v)])) : null); }, [instr?.id]);
   useEffect(() => {
     if (!instr) return;
     if (instr.minutes_per_block != null) setMinutes(instr.minutes_per_block);
@@ -216,7 +225,12 @@ function Start() {
 
   const all = selected.length === allBlocks.length;
   const reading = parseReading(readingText);
-  const sysMin = Math.round((selected.length * minutes) / Math.max(1, simul));
+  const minsOf = (c: string) => perBlock?.[c] ?? minutes;
+  const shiftOf = (c: string) => allBlocks.find((b) => b.block_code === c)?.shift_no ?? null;
+  const hasShifts = selected.every((c) => shiftOf(c) != null);
+  const sysMin = perBlock && hasShifts
+    ? [...new Set(selected.map(shiftOf))].reduce<number>((t, sh) => t + Math.max(...selected.filter((c) => shiftOf(c) === sh).map(minsOf)), 0)
+    : Math.round(selected.reduce((t, c) => t + minsOf(c), 0) / Math.max(1, simul));
 
   if (!meter) return <div className="error">No orchard water meter is configured. Ask management.</div>;
 
@@ -231,7 +245,7 @@ function Start() {
     const photoPath = photo ? `${api.farmId()}/irrigation/${today}/${id}/opening.jpg` : null;
     if (photo && photoPath) await savePhoto(photoPath, photo);
     const startedAt = new Date().toISOString();
-    const blocks = selected.map((c) => ({ block_code: c, planned_minutes: minutes, actual_minutes: null, completed: false }));
+    const blocks = selected.map((c) => ({ block_code: c, planned_minutes: minsOf(c), actual_minutes: null, completed: false }));
     await enqueue({ kind: 'session', payload: {
       id, farm_date: today, meter_id: meter.id, instruction_id: instr?.id ?? null, started_at: startedAt, opening_reading: reading,
       opening_photo_path: photoPath, opening_matches_previous: matches, blocks_simultaneous: simul, device_id: deviceId(), blocks,
@@ -287,10 +301,14 @@ function Start() {
 
       <div className="card">
         <div className="step">Step 4 · Planned minutes per block</div>
-        <Stepper value={minutes} onChange={setMinutes} />
+        {perBlock ? <>
+          <div className="notice">Minutes for each block from the <b>approved program</b>:</div>
+          <ShiftTable blocks={selected.map((c) => ({ block_code: c, minutes: minsOf(c), shift_no: shiftOf(c) }))} />
+          <button className="btn secondary small mt" onClick={() => setPerBlock(null)}>Use the same minutes for every block instead</button>
+        </> : <Stepper value={minutes} onChange={setMinutes} />}
         <div className="step mt">Blocks running at the same time</div>
         <Stepper value={simul} onChange={setSimul} step={1} min={1} max={12} suffix="blocks" />
-        <div className="notice mt">{selected.length} blocks × {minutes} min ÷ {simul} at a time ≈ <b>{minutesToHM(sysMin)}</b> pump time</div>
+        <div className="notice mt">{perBlock ? <>{selected.length} blocks{hasShifts ? ', shift by shift' : ` ÷ ${simul} at a time`}</> : <>{selected.length} blocks × {minutes} min ÷ {simul} at a time</>} ≈ <b>{minutesToHM(sysMin)}</b> pump time</div>
       </div>
 
       {error && <div className="error">{error}</div>}

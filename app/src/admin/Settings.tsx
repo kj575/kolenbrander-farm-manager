@@ -58,6 +58,16 @@ export function SettingsPage() {
           <tbody>{current.map((b) => <BlockRow key={b.id} b={b} ro={ro} onSaved={() => run(async () => {}, 'Block saved')} />)}</tbody>
         </table></div>
         {!ro && <AddBlock onSaved={() => run(async () => {}, 'Block added')} next={current.length + 1} />}
+        {current.some((b) => b.design_flow_lph) && <>
+          <h3 className="mt">Irrigation layout</h3>
+          <p className="small muted">From the irrigation design. FM360 uses the total design flow (litres per tree per hour) to turn the program's litres per tree into one time for all blocks.</p>
+          <div className="table-wrap"><table className="data small">
+            <thead><tr><th>Block</th><th>Shift</th><th>Program field</th><th className="num">Design flow</th><th className="num">Per tree</th><th className="num">Pressure</th></tr></thead>
+            <tbody>{[...current].sort((a, b) => (a.shift_no ?? 99) - (b.shift_no ?? 99) || a.block_code.localeCompare(b.block_code)).map((b) => (
+              <tr key={b.id}><td>{b.block_code}</td><td>{b.shift_no ?? '—'}</td><td>{b.field_code ?? '—'}</td><td className="num">{b.design_flow_lph ? `${fmtNum(b.design_flow_lph)} L/h` : '—'}</td>
+                <td className="num">{b.design_flow_lph && b.trees ? `${fmtNum(b.design_flow_lph / b.trees, 1)} L/h` : '—'}</td><td className="num">{b.design_pressure_m ? `${b.design_pressure_m} m` : '—'}</td></tr>))}</tbody>
+          </table></div>
+        </>}
         <details className="mt"><summary className="small">Block history (all versions)</summary>
           <table className="data small"><tbody>{[...config.blocks].sort((a, b) => a.block_code.localeCompare(b.block_code) || a.effective_from.localeCompare(b.effective_from)).map((b) => <tr key={b.id}><td>{b.block_code}</td><td>{fmtDate(b.effective_from)} – {b.effective_to ? fmtDate(b.effective_to) : 'current'}</td><td className="num">{b.hectares} ha</td><td className="num">{b.trees} trees</td></tr>)}</tbody></table></details>
       </div>
@@ -129,7 +139,8 @@ function BlockRow({ b, ro, onSaved }: { b: Block; ro: boolean; onSaved: () => vo
       <td><button className="btn small" onClick={async () => {
         if (sizeChanged) {
           if (v.from <= b.effective_from) return alert('The new size must start after ' + fmtDate(b.effective_from));
-          await api.saveBlockVersion({ block_code: b.block_code, name: v.name, variety_id: v.variety_id, hectares: Number(v.hectares), trees: Number(v.trees), sort_order: b.sort_order, effective_from: v.from, notes: b.notes ?? null }, addDays(v.from, -1));
+          await api.saveBlockVersion({ block_code: b.block_code, name: v.name, variety_id: v.variety_id, hectares: Number(v.hectares), trees: Number(v.trees), sort_order: b.sort_order, effective_from: v.from, notes: b.notes ?? null,
+            field_code: b.field_code ?? null, design_flow_lph: b.design_flow_lph ?? null, design_pressure_m: b.design_pressure_m ?? null, laterals: b.laterals ?? null, shift_no: b.shift_no ?? null }, addDays(v.from, -1));
         } else await api.saveBlockVersion({ ...b, name: v.name, variety_id: v.variety_id }, null);
         setEdit(false); onSaved();
       }}>Save</button></td></tr>
@@ -278,7 +289,7 @@ function IrrigationProgramCard({ ro }: { ro: boolean }) {
     <div className="card mt">
       <h3>Irrigation program (advisor)</h3>
       <p className="small muted">FM360 works out the daily water from this program, the rain gauge and Levy’s auger check. You approve it with one tap on the dashboard; Levy then sees it as his instruction.
-        Source: {weeks[0]?.source ?? '—'}. Blocks are not yet linked to fields, so Levy gets one time per block (tree-weighted) plus the time per field in the note.</p>
+        Source: {weeks[0]?.source ?? '—'}. All blocks get the same time: the tree-weighted average of the fields, turned into minutes with the design flow of the irrigation system.</p>
       <div style={{ overflowX: 'auto' }}>
         <table className="table small">
           <thead><tr><th>Week of</th>{fields.map((f) => <th key={f.code}>{f.name}<div className="muted">{f.trees} trees · {fmtNum(f.hectares, 2)} ha</div></th>)}</tr></thead>

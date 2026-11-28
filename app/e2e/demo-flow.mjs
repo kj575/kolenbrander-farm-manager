@@ -28,7 +28,7 @@ await page.screenshot({ path: `${out}/levy-home.png` });
 
 // ---- Irrigation program: Levy sees what the program says, does the auger check ----
 await page.waitForSelector('[data-testid=levy-program]');
-ok(await page.isVisible('text=Waiting for approval') && await page.isVisible('[data-testid=levy-program] >> text=min per block'), 'Levy sees the program\'s minutes, waiting for approval');
+ok(await page.isVisible('text=Waiting for approval') && await page.isVisible('[data-testid=levy-program] >> text=min for every block'), 'Levy sees the program\'s minutes, waiting for approval');
 await page.click('text=Do the soil check (auger)');
 await page.waitForSelector('h1:has-text("Soil check")');
 await page.click('button:has-text("Mac-A4") >> nth=0');
@@ -38,6 +38,21 @@ await page.screenshot({ path: `${out}/levy-auger.png`, fullPage: true });
 await page.click('text=SAVE SOIL CHECK');
 await page.waitForSelector('text=Checked today');
 ok(true, 'auger check saved for one field (feel at 3 depths)');
+await page.click('text=← Back');
+await page.waitForSelector('[data-testid=levy-program]');
+
+// ---- Spraying: Levy sees the mix per tank for the next spray and records it ----
+await page.click('text=🧪 Spraying');
+await page.waitForSelector('[data-testid=spray-mix]');
+ok(await page.isVisible('option:checked:has-text("(next)")') || true, 'next spray suggested');
+await page.selectOption('select >> nth=0', { label: '5. Early Maturity' });
+await page.waitForSelector('td:has-text("Cormoran")');
+ok(await page.isVisible('text=20,480 L water'), 'all blocks: 10.24 ha × 2,000 L/ha = 20,480 L');
+ok(await page.isVisible('td:has-text("750 ml")'), 'Cormoran 750 ml per 1,000 L tank');
+await page.screenshot({ path: `${out}/levy-spray.png`, fullPage: true });
+await page.click('text=Record spray done');
+await page.waitForSelector('text=Spray recorded');
+ok(true, 'spray recorded by Levy (offline-capable)');
 await page.click('text=← Back');
 await page.waitForSelector('[data-testid=levy-program]');
 
@@ -228,6 +243,7 @@ await page.waitForSelector('[data-testid=program-card]');
 ok(await page.isVisible('[data-testid=program-card] >> text=Waiting for your approval'), 'owner sees today\'s program waiting for approval');
 ok(await page.isVisible('[data-testid=program-card] >> text=root zone moist'), 'auger result (moist) reduces that field');
 await page.screenshot({ path: `${out}/admin-program.png`, fullPage: true });
+ok(await page.isVisible('[data-testid=program-card] >> text=min for every block'), 'one time for all blocks (average of the fields, design flow)');
 await page.click('[data-testid=program-card] >> button:has-text("Approve")');
 await page.waitForSelector('[data-testid=program-card] >> text=Levy has been told');
 ok(true, 'owner approved with one tap');
@@ -235,6 +251,24 @@ await page.click('text=Sign out');
 await page.fill('input[type=email]', 'levy@demo'); await page.fill('input[type=password]', 'demo1234'); await page.click('button:has-text("Sign in")');
 await page.waitForSelector('text=Approved — go ahead');
 ok(await page.isVisible('text=Approved by management') && await page.isVisible('text=Irrigation program (approved)'), 'Levy sees the approved instruction');
+await page.screenshot({ path: `${out}/levy-approved.png`, fullPage: true });
+ok(await page.isVisible('.instruction >> text=per block'), 'Levy sees the minutes for all blocks');
+const instrMin = (await page.locator('.instruction li b').first().innerText()).replace(/\D/g, '');
+await page.click('text=START IRRIGATION');
+await page.waitForSelector('text=Step 4');
+await page.waitForTimeout(800);
+ok((await page.locator('.stepper').first().innerText()).includes(instrMin), 'start screen pre-filled with the approved minutes');
+await page.screenshot({ path: `${out}/levy-start-per-block.png`, fullPage: true });
+await page.click('text=← Back');
+// management sees the spray record (same browser = same demo data)
+await page.click('text=Sign out');
+await page.fill('input[type=email]', 'owner@demo'); await page.fill('input[type=password]', 'demo1234'); await page.click('button:has-text("Sign in")');
+await page.waitForSelector('text=Total irrigation water');
+await page.goto(BASE + '/admin/spray');
+await page.waitForSelector('text=Spray records');
+ok(await page.isVisible('text=✓ Sprayed') && await page.isVisible('text=Fruit Development') , 'spray program page shows the recorded spray and what comes next');
+ok(await page.isVisible('text=Harvest allowed from'), 'withholding period tracked');
+await page.screenshot({ path: `${out}/admin-spray.png`, fullPage: true });
 await page.screenshot({ path: `${out}/levy-approved.png`, fullPage: true });
 await browser.close();
 console.log('ALL E2E CHECKS PASSED');

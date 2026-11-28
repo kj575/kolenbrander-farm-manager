@@ -59,8 +59,8 @@ select submit_session(jsonb_build_object('id', '11111111-0000-0000-0000-00000000
 select submit_daily_report(jsonb_build_object('id', '22222222-0000-0000-0000-000000000001', 'farm_id', (select farm from ids), 'farm_date', '2026-11-19'));
 do $$ declare v record; begin
   select * into v from v_daily_irrigation where farm_date = '2026-11-19';
-  assert v.litres = 89000 and v.trees = 3120 and v.hectares = 10 and v.target_litres = 124800 and v.pct_of_target = 71.31, format('19 Nov %s', row_to_json(v));
-  assert round(v.litres / v.trees, 2) = 28.53 and v.litres / v.hectares = 8900 and v.litres / (v.hectares * 10000) = 0.89, '19 Nov derived';
+  assert v.litres = 89000 and v.trees = 3120 and v.hectares = 10.24 and v.target_litres = 124800 and v.pct_of_target = 71.31, format('19 Nov %s', row_to_json(v));
+  assert round(v.litres / v.trees, 2) = 28.53 and round(v.litres / v.hectares) = 8691 and round(v.litres / (v.hectares * 10000), 2) = 0.87, '19 Nov derived (real block areas: 10.24 ha)';
 end $$;
 do $$ declare r jsonb; n int; begin
   r := submit_session(jsonb_build_object('id', '11111111-0000-0000-0000-000000000001', 'closing_reading', 99999));
@@ -253,4 +253,26 @@ do $$ begin
   assert (select suspended from instructions where valid_from = '2026-11-28' and not cancelled), 'skip = suspended instruction (grey, not a failure)';
   assert (select count(*) from irrigation_decisions where decision_date = '2026-11-28') = 1, 'one decision per day';
 end $$;
+reset role;
+
+-- BLOCK LAYOUT & SPRAY PROGRAM (migration 6)
+set role authenticated;
+set request.jwt.claim.sub = 'b0000000-0000-0000-0000-000000000002';   -- Levy
+do $$ begin
+  assert (select sum(trees) from blocks where effective_to is null) = 3120, 'trees still add up to 3,120';
+  assert (select sum(hectares) from blocks where effective_to is null) = 10.24, 'block areas from the irrigation layout (10.24 ha)';
+  assert (select design_flow_lph from blocks where block_code = 'B09' and effective_to is null) = 23362.1, 'design flow per block';
+  assert (select string_agg(block_code, ',' order by block_code) from blocks where shift_no = 6 and effective_to is null) = 'B10,B11,B12', 'shift 6 = blocks 10, 11, 12';
+  assert (select string_agg(block_code, ',' order by block_code) from blocks b join varieties v on v.id = b.variety_id where v.code = '816' and b.effective_to is null) = 'B01,B02,B03,B06,B07', '816 = blocks 1, 2, 3, 6, 7 (owner)';
+  assert (select string_agg(block_code, ',' order by block_code) from blocks where field_code = 'MAC816' and effective_to is null) = 'B01,B02,B03,B06,B07', '816 blocks follow the Mac-816 program';
+  assert (select count(*) from spray_steps) = 10, 'spray program: 10 growth-stage sprays';
+  assert (select count(*) from spray_step_products) = 52, 'spray program: 52 product lines';
+  assert (select phi_days from spray_step_products where trade_name = 'Bulldock 125 SC') = 14, 'withholding period read from the trade name';
+  assert (select dose_unit from spray_step_products where trade_name = 'Samurai 20 SC' limit 1) = 'per_100l', 'Samurai dosed per 100 L water';
+end $$;
+insert into spray_applications(id, farm_id, step_id, applied_on, block_codes, hectares, water_litres, products, recorded_by)
+values (gen_random_uuid(), '0f360000-0000-4000-8000-00000000f001', (select id from spray_steps where step_no = 5), '2026-11-28', '{B01,B02}', 2.06, 4120,
+        '[{"trade_name":"Cormoran","quantity":3.09,"unit":"L","phi_days":84}]', 'b0000000-0000-0000-0000-000000000002');
+update spray_step_products set dose = 1;
+do $$ begin assert not exists (select 1 from spray_step_products where dose = 1 and trade_name = 'Samurai 20 SC'), 'Levy cannot change the spray program'; end $$;
 reset role;

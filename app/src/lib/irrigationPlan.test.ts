@@ -20,7 +20,7 @@ describe('daily irrigation plan', () => {
     const p = planDay(base);
     expect(p.irrigate).toBe(true);
     expect(p.fields.map((f) => [f.litres_per_tree, f.minutes])).toEqual([[45, 90], [44, 90], [50, 100]]);
-    expect(p.litres_per_tree).toBeCloseTo((45 * 813 + 44 * 1063 + 50 * 1200) / 3076, 1);
+    expect(p.litres_per_tree).toBe(46.5);   // (45×813 + 44×1063 + 50×1200) / 3076 = 46.6 → nearest 0.5 L
     expect(p.minutes_per_block).toBe(95);
     expect(p.warnings).toEqual([]);
   });
@@ -76,5 +76,23 @@ describe('daily irrigation plan', () => {
     const f = flowCheck([s], [], '2026-11-27', 0.5);
     expect(f.measuredLpm).toBeCloseTo(0.95, 2);
     expect(f.warning).toMatch(/bucket test/);
+  });
+
+  it('gives every block the same minutes: average litres ÷ the design flow per tree', () => {
+    const L: [string, number, number, number, string][] = [['B01', 335, 23049.6, 1, 'MAC816'], ['B02', 293, 19005.3, 2, 'A4'], ['B06', 161, 11554.1, 2, 'A4MID'], ['B10', 195, 12819.9, 6, 'MAC816']];
+    const blocks = L.map(([block_code, trees, design_flow_lph, shift_no, field_code], i) => ({ id: block_code, block_code, name: block_code, variety_id: 1, hectares: 1, trees, sort_order: i,
+      effective_from: '2017-01-01', effective_to: null, design_flow_lph, shift_no, field_code }));
+    const p = planDay({ ...base, blocks });
+    expect(p.lph_per_tree).toBeCloseTo(67.5, 1);           // 66,429 L/h ÷ 984 trees
+    expect(p.litres_per_tree).toBe(46.5);
+    expect(p.minutes_per_block).toBe(40);                  // 46.5 L ÷ 67.5 L/h = 41 min → 40 (not the program's ~95 min for 30 L/h)
+    expect(p.reasons.join(' ')).toMatch(/Same water for all blocks/);
+    // 19 Nov: 89 m³ vs design 12 blocks × 30 min — close to the design, so no warning
+    const all = Array.from({ length: 12 }, (_, i) => ({ ...blocks[0], id: 'b' + i, block_code: 'B' + i, trees: 260, design_flow_lph: 207673.7 / 12 }));
+    const s19: Session = { id: 'x', farm_date: '2026-11-19', meter_id: 'm', started_at: null, ended_at: null, opening_reading: 20730, closing_reading: 20819, blocks_simultaneous: 2, interruption_minutes: 0, status: 'completed', source: 'app', confidence: 'confirmed',
+      blocks: all.map((b) => ({ block_code: b.block_code, planned_minutes: 30, actual_minutes: 30, completed: true })) };
+    const f = flowCheck([s19], all, '2026-11-27', 0.5);
+    expect(f.ratio).toBeCloseTo(0.86, 2);
+    expect(f.warning).toBeNull();
   });
 });
