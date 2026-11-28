@@ -14,6 +14,7 @@ import { AuditPage, SettingsPage, UsersPage, WaterSourcesPage } from './Settings
 import { AttendancePage, EmployeesPage, LeavePage, PeopleDashboard } from './People';
 import { LabourCostPage, PayrollPage } from './Payroll';
 import { AssistantPage } from './Assistant';
+import { ProgramApprovalCard } from '../components/ProgramCard';
 
 export interface FarmData { sessions: Session[]; reports: DailyReport[]; rain: Rainfall[]; instructions: Instruction[]; problems: Problem[] }
 
@@ -128,6 +129,8 @@ function Dashboard({ alerts }: { alerts: { code: string; severity: string; farm_
           <button className="btn secondary small" disabled={date >= today} onClick={() => setDate(addDays(date, 1))}>▶</button>
         </div>
       </div>
+
+      {date === today && <ProgramApprovalCard date={date} />}
 
       <div className={'status-hero ' + light.light}>
         <div style={{ fontSize: '2rem' }}>{{ green: '●', orange: '▲', red: '■', grey: '○' }[light.light]}</div>

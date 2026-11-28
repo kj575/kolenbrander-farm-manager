@@ -9,7 +9,9 @@ import type {
   Activity, WorkLocation, AttendanceCorrection, AttendanceException, AttendanceSession, Employee, EmployeeConfidential, EmployeeTerms, LeaveAdjustment,
   LeaveRequest, PayrollItem, PayrollLineRow, PayrollRun, Block, DailyReport, FarmConfig, ImportCandidate, ImportMessage, Instruction, InstructionAck, Meter, MeterReading,
   Problem, Profile, Rainfall, Session, Target, AuditEntry, DeviceStatus,
+  AugerCheck, IrrigationDecision, IrrigationField, ProgramWeek,
 } from './types';
+import { DEMO_PROGRAM } from './demoProgram';
 import { blockOn, instructionOn, targetOn } from '../lib/calc';
 import { saDate, uuid } from '../lib/format';
 import { ZA_RULES } from '../lib/statutory';
@@ -20,6 +22,7 @@ interface DemoDb {
   instructions: Instruction[]; acks: InstructionAck[]; audit: AuditEntry[]; profiles: (Profile & { email: string; password: string })[];
   candidates: ImportCandidate[]; messages: ImportMessage[]; photos: Record<string, string>; meterReadings: MeterReading[];
   devices: DeviceStatus[]; currentUser: string | null;
+  irr?: { fields: IrrigationField[]; weeks: ProgramWeek[]; augers: AugerCheck[]; decisions: IrrigationDecision[] };
   hr: { employees: Employee[]; confidential: EmployeeConfidential[]; terms: EmployeeTerms[]; attendance: AttendanceSession[]; exceptions: AttendanceException[];
         corrections: AttendanceCorrection[]; activities: Activity[]; locations?: WorkLocation[]; allocations: any[]; leave: LeaveRequest[]; leaveAdj: LeaveAdjustment[]; items: PayrollItem[];
         runs: PayrollRun[]; lines: PayrollLineRow[] };
@@ -114,6 +117,14 @@ export function createDemoApi(): Api {
   let db: DemoDb;
   try { db = JSON.parse(localStorage.getItem(KEY) ?? '') as DemoDb; } catch { db = seed(); }
   if (!db?.config) db = seed();
+  db.irr ??= {
+    fields: [
+      { code: 'MAC816', name: 'Mac-816', variety_code: '816', hectares: 2.6, trees: 813, emitter_lph: 30, emitters_per_tree: 1, reservoir_l_per_tree: 50.6, root_depth_cm: 60, sort_order: 1, active: true },
+      { code: 'A4MID', name: 'Mac-A4 Middel', variety_code: 'A4', hectares: 3.4, trees: 1063, emitter_lph: 30, emitters_per_tree: 1, reservoir_l_per_tree: 50.6, root_depth_cm: 60, sort_order: 2, active: true },
+      { code: 'A4', name: 'Mac-A4', variety_code: 'A4', hectares: 3.84, trees: 1200, emitter_lph: 30, emitters_per_tree: 1, reservoir_l_per_tree: 50.8, root_depth_cm: 60, sort_order: 3, active: true }],
+    weeks: DEMO_PROGRAM, augers: [], decisions: [] };
+  db.config.settings.irrigation_rules ??= { emitter_lph: 30, skip_rain_mm_48h: 15, reduce_rain_mm_48h: 6, reduce_factor: 0.5, auger_wet: 0, auger_moist: 0.5, auger_slightly_moist: 1, auger_dry: 1, auger_valid_days: 2, tree_area_m2: 32 };
+  const irr = () => db.irr!;
   const listeners = new Set<() => void>();
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { /* quota */ } };
   save();
@@ -223,6 +234,7 @@ export function createDemoApi(): Api {
 
     async uploadPhoto(path, blob) {
       if (db.photos[path]) return;
+      if (blob.type.startsWith('video/')) { db.photos[path] = ''; save(); return; }   // demo keeps no videos
       // store a small thumbnail only (browser storage is limited)
       db.photos[path] = await thumbnail(blob); save();
     },
@@ -419,6 +431,25 @@ export function createDemoApi(): Api {
       r.status = st; save();
     },
     async bankDetails() { requireAdmin(); return delay(db.hr.confidential.map((c) => ({ employee_id: c.employee_id, bank_name: c.bank_name ?? null, bank_account_holder: c.bank_account_holder ?? null, bank_account_number: c.bank_account_number ?? null, bank_branch_code: c.bank_branch_code ?? null, bank_account_type: c.bank_account_type ?? null, tax_number: c.tax_number ?? null, uif_number: c.uif_number ?? null, id_number: c.id_number ?? null, date_of_birth: c.date_of_birth ?? null }))); },
+    async listFields() { return delay(irr().fields); },
+    async listProgram(a, b) { return delay(irr().weeks.filter((w) => w.week_start >= a && w.week_start <= b)); },
+    async saveProgramWeeks(rows) { requireAdmin(); for (const r of rows) { const i = irr().weeks.findIndex((w) => w.field_code === r.field_code && w.week_start === r.week_start); if (i >= 0) irr().weeks[i] = r; else irr().weeks.push(r); } save(); },
+    async listAugerChecks(a, b) { return delay(irr().augers.filter((c) => c.check_date >= a && c.check_date <= b).sort((x, y) => y.checked_at.localeCompare(x.checked_at))); },
+    async addAugerCheck(c) { if (!me()) throw new PermanentError('Not signed in'); if (!irr().augers.some((x) => x.id === c.id)) irr().augers.push({ ...c, recorded_by: db.currentUser }); save(); },
+    async listDecisions(a, b) { return delay(irr().decisions.filter((d) => d.decision_date >= a && d.decision_date <= b)); },
+    async approveIrrigationDecision(p) {
+      requireAdmin();
+      const ex = irr().decisions.find((d) => d.decision_date === p.decision_date);
+      if (ex?.instruction_id) { const old = db.instructions.find((i) => i.id === ex.instruction_id); if (old) old.cancelled = true; }
+      const id = uuid();
+      db.instructions.push({ id, title: p.title, valid_from: p.decision_date, valid_to: p.decision_date, block_codes: [], minutes_per_block: p.minutes_per_block,
+        blocks_simultaneous: p.blocks_simultaneous ?? 2, target_litres_per_tree: p.target_litres_per_tree, suspended: p.status === 'skipped',
+        suspension_reason: p.status === 'skipped' ? (p.note || 'No irrigation today (approved by management)') : null, checklist: p.checklist ?? [], special_notes: p.special_notes,
+        cancelled: false, created_at: new Date().toISOString() });
+      const d = { id: ex?.id ?? uuid(), decision_date: p.decision_date, status: p.status, proposal: p.proposal, final: p.final, note: p.note ?? null, instruction_id: id, approved_by: db.currentUser, approved_at: new Date().toISOString() };
+      irr().decisions = [...irr().decisions.filter((x) => x.decision_date !== p.decision_date), d];
+      save(); return id;
+    },
     async assistant() { throw new PermanentError('The AI assistant needs the live FM360 server (Supabase "assistant" function and an Anthropic API key). It is not available in demo mode.'); },
   };
   return api;

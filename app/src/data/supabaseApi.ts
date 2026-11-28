@@ -215,7 +215,7 @@ export function createSupabaseApi(url: string, anonKey: string): Api {
     async listMeterReadings(meterId) { let q = from('meter_readings').select().order('read_at', { ascending: false }).limit(500); if (meterId) q = q.eq('meter_id', meterId); return num(check(await q) as any[], ['reading', 'pump_hours']); },
     async addMeterReading(r) { check(await from('meter_readings').insert({ ...r, recorded_by: await uid() })); },
     async exportAll() {
-      const tables = ['varieties', 'orchards', 'blocks', 'irrigation_targets', 'meters', 'rain_gauges', 'app_settings', 'farm_members', 'instructions', 'instruction_acks',
+      const tables = ['varieties', 'orchards', 'blocks', 'irrigation_targets', 'meters', 'rain_gauges', 'app_settings', 'farm_members', 'instructions', 'instruction_acks', 'irrigation_fields', 'irrigation_program_weeks', 'auger_checks', 'irrigation_decisions',
         'irrigation_sessions', 'session_blocks', 'daily_reports', 'rainfall', 'problems', 'audit_log', 'import_batches', 'import_candidates', 'import_messages',
         'meter_readings', 'employees', 'employee_terms', 'attendance_sessions', 'attendance_exceptions', 'attendance_corrections', 'activities', 'work_locations', 'task_allocations',
         'leave_requests', 'leave_adjustments', 'payroll_items', 'payroll_runs', 'payroll_lines'];
@@ -289,6 +289,22 @@ export function createSupabaseApi(url: string, anonKey: string): Api {
     async savePayrollRun(p) { return check(await sb.rpc('save_payroll_run', { p: { ...p, farm_id: F() } })) as string; },
     async setPayrollStatus(id, st, ref, proof) { check(await sb.rpc('set_payroll_status', { p_run: id, p_status: st, p_reference: ref ?? null, p_proof_path: proof ?? null })); },
     async bankDetails(purpose) { return check(await sb.rpc('get_farm_bank_details', { p_farm: F(), p_purpose: purpose })) as any; },
+    async listFields() {
+      try { return num(check(await from('irrigation_fields').select().order('sort_order')) as any[], ['hectares', 'emitter_lph', 'emitters_per_tree', 'reservoir_l_per_tree']) as any; }
+      catch { return []; }   // migration 5 not run yet
+    },
+    async listProgram(a, b) {
+      try { return num(await all('irrigation_program_weeks', (q) => q.gte('week_start', a).lte('week_start', b).order('week_start')), ['litres_excl_rain', 'litres_incl_rain']); }
+      catch { return []; }   // migration 5 not run yet
+    },
+    async saveProgramWeeks(rows) { check(await from('irrigation_program_weeks').upsert(rows.map(({ ...r }: any) => { delete r.id; return r; }), { onConflict: 'farm_id,field_code,week_start' })); },
+    async listAugerChecks(a, b) { try { return check(await from('auger_checks').select().gte('check_date', a).lte('check_date', b).order('checked_at', { ascending: false })) as any; } catch { return []; } },
+    async addAugerCheck(c) {
+      const { error, status } = await sb.from('auger_checks').insert({ ...c, farm_id: (c as any).farm_id ?? F(), recorded_by: await uid() });
+      if (error?.code === '23505') return; check({ data: null, error, status });
+    },
+    async listDecisions(a, b) { try { return check(await from('irrigation_decisions').select().gte('decision_date', a).lte('decision_date', b).order('decision_date', { ascending: false })) as any; } catch { return []; } },
+    async approveIrrigationDecision(p) { return check(await sb.rpc('approve_irrigation_decision', { p: { ...p, farm_id: F() } })) as string; },
     async assistant(messages) {
       const { data, error } = await sb.functions.invoke('assistant', { body: { farm_id: F(), messages } });
       if (error) throw new Error(error.message); if (data?.error) throw new Error(data.error);

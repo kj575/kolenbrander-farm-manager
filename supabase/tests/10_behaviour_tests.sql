@@ -227,3 +227,30 @@ do $$ begin assert exists (select 1 from task_allocations where notes = 'Fixing 
 set request.jwt.claim.sub = 'd0000000-0000-0000-0000-000000000004';
 do $$ begin assert exists (select 1 from activities where code = 'other'), 'new farms also get the Other job'; end $$;
 reset role;
+
+-- IRRIGATION PROGRAM & DAILY DECISION (migration 5)
+set role authenticated;
+set request.jwt.claim.sub = 'b0000000-0000-0000-0000-000000000002';   -- Levy
+do $$ begin
+  assert (select count(*) from irrigation_program_weeks) = 156, 'Levy can read the 52-week program for 3 fields';
+  assert (select litres_excl_rain from irrigation_program_weeks where field_code = 'A4' and week_start = '2026-11-30') = 51.7, 'A4 week of 30 Nov = 51.7 L';
+end $$;
+insert into auger_checks(id, farm_id, check_date, field_code, depth_0_20, depth_20_40, depth_40_60, recorded_by)
+values (gen_random_uuid(), '0f360000-0000-4000-8000-00000000f001', '2026-11-28', 'A4', 'moist', 'moist', 'slightly_moist', 'b0000000-0000-0000-0000-000000000002');
+select pg_temp.expect_error($$select approve_irrigation_decision(jsonb_build_object('farm_id','0f360000-0000-4000-8000-00000000f001','decision_date','2026-11-28','status','approved'))$$, 'only management');
+select pg_temp.expect_error($$insert into irrigation_program_weeks(farm_id, field_code, week_start, minutes_excl_rain, litres_excl_rain) values ('0f360000-0000-4000-8000-00000000f001','A4','2027-02-01',1,1)$$, 'row-level security');
+set request.jwt.claim.sub = 'a0000000-0000-0000-0000-000000000001';   -- owner approves with one tap
+select approve_irrigation_decision(jsonb_build_object('farm_id','0f360000-0000-4000-8000-00000000f001','decision_date','2026-11-28','status','approved',
+  'minutes_per_block', 99, 'target_litres_per_tree', 49.6, 'special_notes', 'Mac-816 1h35 · Mac-A4 1h43 · Mac-A4 Middel 1h32', 'final', '{"A4":{"litres":51.7}}', 'proposal', '{}'));
+do $$ begin
+  assert (select target_litres_per_tree from instructions where valid_from = '2026-11-28' and not cancelled) = 49.6, 'approval creates the instruction with the program target';
+  assert (select status from irrigation_decisions where decision_date = '2026-11-28') = 'approved', 'decision stored';
+end $$;
+-- changing the decision replaces (cancels) the earlier instruction; still one decision per day
+select approve_irrigation_decision(jsonb_build_object('farm_id','0f360000-0000-4000-8000-00000000f001','decision_date','2026-11-28','status','skipped','note','Soil wet after rain'));
+do $$ begin
+  assert (select count(*) from instructions where valid_from = '2026-11-28' and not cancelled) = 1, 'only one active instruction';
+  assert (select suspended from instructions where valid_from = '2026-11-28' and not cancelled), 'skip = suspended instruction (grey, not a failure)';
+  assert (select count(*) from irrigation_decisions where decision_date = '2026-11-28') = 1, 'one decision per day';
+end $$;
+reset role;

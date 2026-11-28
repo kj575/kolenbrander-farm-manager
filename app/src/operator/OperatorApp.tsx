@@ -7,6 +7,8 @@ import { addDays, fmtDate, fmtDateLong, fmtNum, fmtTime, minutesToHM, NO_IRRIGAT
 import { cached, cacheDel, cacheGet, cacheSet, deviceId, enqueue, listOutbox, retryItem, savePhoto, type OutboxItem } from '../offline/outbox';
 import { PhotoCapture, Stepper } from '../components/common';
 import { AttendanceScreen, AttendanceTile, TasksScreen } from './Attendance';
+import { AugerScreen } from './Auger';
+import { LevyProgramCard } from '../components/ProgramCard';
 
 // ---------------------------------------------------------------------
 // Local state helpers (everything works without signal)
@@ -68,6 +70,7 @@ export function OperatorRoutes() {
         <Route path="history" element={<History />} />
         <Route path="attendance" element={<AttendanceScreen />} />
         <Route path="tasks" element={<TasksScreen />} />
+        <Route path="auger" element={<AugerScreen />} />
       </Routes>
     </div>
   );
@@ -86,6 +89,7 @@ function Home() {
   const [outbox, setOutbox] = useState<OutboxItem[]>([]);
   const instr = instructionOn(list, today) ?? list.filter((i) => !i.cancelled && i.valid_from > today).sort((a, b) => a.valid_from.localeCompare(b.valid_from))[0];
   const ack = instr && acks.find((a) => a.instruction_id === instr.id && a.user_id === profile.id);
+  const [approvedId, setApprovedId] = useState<string | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -117,9 +121,12 @@ function Home() {
       <h1>Hello {profile.full_name.split(' ')[0]}</h1>
       <div className="muted mb">{fmtDateLong(today)}</div>
 
+      <LevyProgramCard onAuger={() => nav('/levy/auger')} approvedInstructionId={setApprovedId} />
+
       {instr && (
         <div className={'card instruction' + (instr.suspended ? ' suspended' : '')}>
           <div className="step">{instr.valid_from > today ? `Instruction for ${fmtDate(instr.valid_from)}` : 'Today’s instruction'}</div>
+          {approvedId === instr.id && <span className="badge green">✓ Approved by management</span>}
           <h2>{instr.suspended ? '⛔ IRRIGATION SUSPENDED' : instr.title}</h2>
           {instr.suspended ? <p>{instr.suspension_reason || 'Do not irrigate.'}</p> : (
             <ul style={{ paddingLeft: 20, margin: '6px 0' }}>

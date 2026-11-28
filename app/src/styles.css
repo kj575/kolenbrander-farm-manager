@@ -198,3 +198,8 @@ h1, h2, h3 { color: var(--charcoal); }
 .kpi-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; }
 .kpi-row .kpi { text-align: center; padding: 10px; }
 .kpi-row .kpi .value { font-size: 1.9rem; }
+
+/* Soil check (auger) */
+.feel-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.feel-btn { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px; border: 2px solid; border-radius: 12px; background: #fff; text-align: left; font-size: 1rem; cursor: pointer; min-height: 64px; }
+.feel-btn small { font-size: .75rem; opacity: .85; }

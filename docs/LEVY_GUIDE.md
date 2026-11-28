@@ -37,6 +37,16 @@ times and the reason. The boss must approve it. You cannot change or delete atte
 
 ---
 
+## Every morning — soil check and the program
+
+1. The **Irrigation program** card at the top shows how many minutes the advisor's program says for today.
+2. Tap **🖐 Do the soil check (auger)**. Choose the field, drill next to a dripper, and tap how the soil feels at
+   0–20, 20–40 and 40–60 cm (Dry / Slightly moist / Moist / Wet). Add a photo or a short video if you like, then
+   **SAVE SOIL CHECK**. You don't need to send a WhatsApp video any more.
+3. The card says **⏳ Waiting for approval** until management approves on their phone. Then it says
+   **✅ Approved — go ahead**, and today's instruction underneath shows the minutes per block, plus the minutes
+   per field in the note. If it says **⛔ No irrigation today — approved**, don't irrigate.
+
 ## Every irrigation
 
 ### 1. START

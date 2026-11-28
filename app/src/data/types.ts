@@ -159,3 +159,29 @@ export type PayrollStatus = 'draft' | 'awaiting_verification' | 'awaiting_approv
 export interface PayrollRun { id: string; name: string; frequency: 'daily' | 'weekly' | 'fortnightly' | 'monthly'; period_start: string; period_end: string; employee_filter: string; status: PayrollStatus; totals: Record<string, number>; issues_count: number; engine_version: string; created_at?: string; approved_at?: string | null; paid_at?: string | null; payment_reference?: string | null; finalised_at?: string | null; notes?: string | null }
 export interface PayrollLineRow { id?: string; run_id: string; employee_id: string; inputs: any; result: any; gross: number; total_deductions: number; net: number; employer_cost: number; issues: string[]; bank_reference?: string | null }
 export interface BankDetails { employee_id: string; bank_name: string | null; bank_account_holder: string | null; bank_account_number: string | null; bank_branch_code: string | null; bank_account_type: string | null; tax_number: string | null; uif_number: string | null; id_number: string | null; date_of_birth: string | null }
+
+// ---------------------------------------------------------------------
+// Irrigation program (advisor's weekly diary), auger checks, daily decision
+// ---------------------------------------------------------------------
+export interface IrrigationField {
+  id?: number; code: string; name: string; variety_code: string | null; hectares: number | null; trees: number | null;
+  emitter_lph: number; emitters_per_tree: number; reservoir_l_per_tree: number | null; root_depth_cm: number | null; sort_order: number; active: boolean;
+}
+export interface ProgramWeek {
+  field_code: string; week_start: string; minutes_excl_rain: number; litres_excl_rain: number; times_per_week: number;
+  minutes_incl_rain: number | null; litres_incl_rain: number | null; rain_sufficient: boolean; source?: string | null;
+}
+export type SoilFeel = 'dry' | 'slightly_moist' | 'moist' | 'wet';
+export interface AugerCheck {
+  id: string; check_date: string; checked_at: string; field_code: string | null; block_code: string | null;
+  depth_0_20: SoilFeel | null; depth_20_40: SoilFeel | null; depth_40_60: SoilFeel | null;
+  photo_path: string | null; video_path: string | null; notes: string | null; recorded_by?: string | null;
+}
+export interface IrrigationDecision {
+  id: string; decision_date: string; status: 'approved' | 'adjusted' | 'skipped'; proposal: any; final: any; note: string | null;
+  instruction_id: string | null; approved_by: string | null; approved_at: string;
+}
+export interface IrrigationRules {
+  emitter_lph: number; skip_rain_mm_48h: number; reduce_rain_mm_48h: number; reduce_factor: number;
+  auger_wet: number; auger_moist: number; auger_slightly_moist: number; auger_dry: number; auger_valid_days: number; tree_area_m2: number;
+}

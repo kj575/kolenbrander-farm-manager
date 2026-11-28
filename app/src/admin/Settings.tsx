@@ -2,8 +2,10 @@ import { useState } from 'react';
 import { useApp } from '../App';
 import type { Block, FarmRole, Meter, MeterKind } from '../data/types';
 import { blocksOn, targetOn } from '../lib/calc';
-import { addDays, fmtDate, fmtDateTime, fmtNum, saDate, uuid } from '../lib/format';
-import { useAsync } from '../components/common';
+import { addDays, fmtDate, fmtDateTime, fmtNum, saDate, uuid, weekStart } from '../lib/format';
+import { Photo, useAsync } from '../components/common';
+import { DEFAULT_RULES, FEEL_LABELS } from '../lib/irrigationPlan';
+import type { IrrigationRules } from '../data/types';
 
 export function SettingsPage() {
   const { api, config, reloadConfig, profile } = useApp();
@@ -41,6 +43,7 @@ export function SettingsPage() {
         {!ro && <button className="btn" onClick={() => run(() => api.saveFarm(farm), 'Farm saved')}>Save farm</button>}
       </div>
       <PayrollPrivacyCard ro={ro} onSaved={(m) => run(async () => {}, m)} />
+      <IrrigationProgramCard ro={ro} />
       <LocationsCard ro={ro} />
       <ActivitiesCard ro={ro} />
       <StatutoryCard />
@@ -251,6 +254,74 @@ function PayrollPrivacyCard({ ro, onSaved }: { ro: boolean; onSaved: (m: string)
 }
 
 const CC_LABEL: Record<string, string> = { farm: 'Farm (production cost)', household: 'Household (private)', other_business: 'Other business' };
+const RULE_LABELS: [keyof IrrigationRules, string][] = [
+  ['skip_rain_mm_48h', 'Skip irrigation after this much rain in 2 days (mm)'], ['reduce_rain_mm_48h', 'Reduce irrigation after this much rain in 2 days (mm)'],
+  ['reduce_factor', 'Reduced amount (0.5 = half)'], ['auger_moist', 'Root zone MOIST → share of program'], ['auger_wet', 'Root zone WET → share of program'],
+  ['auger_valid_days', 'An auger check counts for (days)'], ['emitter_lph', 'Dripper / emitter flow (L per hour)'], ['tree_area_m2', 'Area per tree (m², for rain → litres)'],
+];
+
+/** The advisor's irrigation program, the decision rules, and recent auger checks. */
+function IrrigationProgramCard({ ro }: { ro: boolean }) {
+  const { api, config, reloadConfig } = useApp();
+  const today = saDate(); const mon = weekStart(today);
+  const data = useAsync(async () => {
+    const [fields, weeks, augers, decisions] = await Promise.all([api.listFields(), api.listProgram(addDays(mon, -7), addDays(mon, 7 * 8)), api.listAugerChecks(addDays(today, -14), today), api.listDecisions(addDays(today, -14), today)]);
+    return { fields, weeks, augers, decisions };
+  }, [api]);
+  const [rules, setRules] = useState<IrrigationRules>({ ...DEFAULT_RULES, ...(config.settings.irrigation_rules ?? {}) });
+  const [msg, setMsg] = useState<string | null>(null);
+  if (!data.data || !data.data.fields.length) return null;
+  const { fields, weeks, augers, decisions } = data.data;
+  const starts = [...new Set(weeks.map((w) => w.week_start))].sort();
+  const name = (c: string | null) => fields.find((f) => f.code === c)?.name ?? 'Whole orchard';
+  return (
+    <div className="card mt">
+      <h3>Irrigation program (advisor)</h3>
+      <p className="small muted">FM360 works out the daily water from this program, the rain gauge and Levy’s auger check. You approve it with one tap on the dashboard; Levy then sees it as his instruction.
+        Source: {weeks[0]?.source ?? '—'}. Blocks are not yet linked to fields, so Levy gets one time per block (tree-weighted) plus the time per field in the note.</p>
+      <div style={{ overflowX: 'auto' }}>
+        <table className="table small">
+          <thead><tr><th>Week of</th>{fields.map((f) => <th key={f.code}>{f.name}<div className="muted">{f.trees} trees · {fmtNum(f.hectares, 2)} ha</div></th>)}</tr></thead>
+          <tbody>{starts.map((st) => (
+            <tr key={st} style={st === mon ? { background: 'var(--green-100)' } : undefined}>
+              <td>{fmtDate(st)}{st === mon && ' (this week)'}</td>
+              {fields.map((f) => { const w = weeks.find((x) => x.week_start === st && x.field_code === f.code);
+                return <td key={f.code}>{w ? <>{w.minutes_excl_rain} min · {w.litres_excl_rain} L/day{w.times_per_week < 7 ? ` · ${w.times_per_week}×/wk` : ''}</> : '—'}</td>; })}
+            </tr>))}</tbody>
+        </table>
+      </div>
+
+      <h3 className="mt">Decision rules</h3>
+      <div className="grid two">
+        {RULE_LABELS.map(([k, label]) => (
+          <label key={k} className="field"><span>{label}</span>
+            <input disabled={ro} type="number" step="any" value={rules[k]} onChange={(e) => setRules({ ...rules, [k]: Number(e.target.value) })} /></label>))}
+      </div>
+      {!ro && <button className="btn mt" onClick={async () => { await api.saveSetting('irrigation_rules', rules); await reloadConfig(); setMsg('Rules saved.'); }}>Save rules</button>}
+      {msg && <span className="ok" style={{ marginLeft: 8 }}>{msg}</span>}
+
+      <h3 className="mt">Soil checks (last 14 days)</h3>
+      {augers.length === 0 ? <div className="muted">No auger checks yet.</div> : (
+        <table className="table small"><thead><tr><th>When</th><th>Field</th><th>0–20</th><th>20–40</th><th>40–60</th><th>Photo</th><th>Notes</th></tr></thead>
+          <tbody>{augers.map((a) => (
+            <tr key={a.id}><td>{fmtDateTime(a.checked_at)}</td><td>{name(a.field_code)}</td>
+              {(['depth_0_20', 'depth_20_40', 'depth_40_60'] as const).map((k) => <td key={k}>{a[k] ? FEEL_LABELS[a[k]!].label : '—'}</td>)}
+              <td><Photo path={a.photo_path} />{a.video_path && <VideoLink path={a.video_path} />}</td><td>{a.notes}</td></tr>))}</tbody></table>
+      )}
+      <h3 className="mt">Approvals (last 14 days)</h3>
+      {decisions.length === 0 ? <div className="muted">None yet.</div> : (
+        <table className="table small"><thead><tr><th>Day</th><th>Decision</th><th>Minutes per block</th><th>L/tree</th><th>Note</th></tr></thead>
+          <tbody>{decisions.map((d) => <tr key={d.id}><td>{fmtDate(d.decision_date)}</td><td>{d.status}</td><td>{d.final?.minutes_per_block ?? '—'}</td><td>{d.final?.litres_per_tree ?? '—'}</td><td>{d.note}</td></tr>)}</tbody></table>
+      )}
+    </div>
+  );
+}
+
+function VideoLink({ path }: { path: string }) {
+  const { api } = useApp();
+  return <button className="btn small secondary" onClick={async () => { const u = await api.photoUrl(path); if (u) window.open(u, '_blank'); }}>🎥 Video</button>;
+}
+
 function LocationsCard({ ro }: { ro: boolean }) {
   const { api } = useApp();
   const locs = useAsync(() => api.listLocations(), [api]);

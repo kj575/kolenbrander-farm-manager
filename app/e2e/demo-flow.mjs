@@ -26,6 +26,21 @@ await page.waitForSelector('text=START IRRIGATION');
 ok(true, 'Levy signed in and sees START IRRIGATION');
 await page.screenshot({ path: `${out}/levy-home.png` });
 
+// ---- Irrigation program: Levy sees what the program says, does the auger check ----
+await page.waitForSelector('[data-testid=levy-program]');
+ok(await page.isVisible('text=Waiting for approval') && await page.isVisible('[data-testid=levy-program] >> text=min per block'), 'Levy sees the program\'s minutes, waiting for approval');
+await page.click('text=Do the soil check (auger)');
+await page.waitForSelector('h1:has-text("Soil check")');
+await page.click('button:has-text("Mac-A4") >> nth=0');
+await page.click('h3:has-text("20–40") + .feel-grid >> button:has-text("Moist") >> nth=1');
+await page.click('h3:has-text("40–60") + .feel-grid >> button:has-text("Wet")');
+await page.screenshot({ path: `${out}/levy-auger.png`, fullPage: true });
+await page.click('text=SAVE SOIL CHECK');
+await page.waitForSelector('text=Checked today');
+ok(true, 'auger check saved for one field (feel at 3 depths)');
+await page.click('text=← Back');
+await page.waitForSelector('[data-testid=levy-program]');
+
 // ---- Time & attendance (live camera) ----
 await page.click('text=DAILY ATTENDANCE');
 await page.waitForSelector('text=Daily Attendance');
@@ -43,6 +58,7 @@ await page.click('text=TAKE PHOTO'); await page.click('text=✓ SAVE');
 await page.waitForSelector('h1:has-text("Employee 03")');
 await page.click('button:has-text("Done")');
 await page.waitForSelector('text=Daily Attendance');
+await page.waitForFunction(() => document.querySelectorAll('.emp-row.in').length === 2, null, { timeout: 8000 }).catch(() => {});
 ok((await page.locator('.emp-row.in').count()) === 2, 'two employees clocked in with photos');
 // record an absence for Employee 04
 await page.click('.emp-row:has-text("Employee 04")');
@@ -205,5 +221,20 @@ await page.waitForSelector('text=Awaiting management approval', { state: 'detach
 ok(true, 'management approves the sick-leave record captured by Levy');
 await d.goto(BASE + '/admin/labour'); await d.waitForSelector('text=By cost type'); ok(await d.isVisible('text=Farm production — by job'), 'labour cost split by cost type and work place');
 await d.goto(BASE + '/admin/settings'); await d.waitForSelector('text=Work places'); ok(await d.isVisible("td:has-text('MTS depot')"), 'work places listed in farm settings');
+
+// ---- Owner approves today's program with one tap; Levy sees "go ahead" ----
+await page.goto(BASE + '/admin');
+await page.waitForSelector('[data-testid=program-card]');
+ok(await page.isVisible('[data-testid=program-card] >> text=Waiting for your approval'), 'owner sees today\'s program waiting for approval');
+ok(await page.isVisible('[data-testid=program-card] >> text=root zone moist'), 'auger result (moist) reduces that field');
+await page.screenshot({ path: `${out}/admin-program.png`, fullPage: true });
+await page.click('[data-testid=program-card] >> button:has-text("Approve")');
+await page.waitForSelector('[data-testid=program-card] >> text=Levy has been told');
+ok(true, 'owner approved with one tap');
+await page.click('text=Sign out');
+await page.fill('input[type=email]', 'levy@demo'); await page.fill('input[type=password]', 'demo1234'); await page.click('button:has-text("Sign in")');
+await page.waitForSelector('text=Approved — go ahead');
+ok(await page.isVisible('text=Approved by management') && await page.isVisible('text=Irrigation program (approved)'), 'Levy sees the approved instruction');
+await page.screenshot({ path: `${out}/levy-approved.png`, fullPage: true });
 await browser.close();
 console.log('ALL E2E CHECKS PASSED');

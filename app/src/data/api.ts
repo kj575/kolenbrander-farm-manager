@@ -2,7 +2,7 @@ import type {
   Activity, AttendanceCorrection, AttendanceException, AttendanceSession, BankDetails, Employee, EmployeeConfidential, EmployeeTerms,
   LeaveAdjustment, LeaveRequest, Member, WorkLocation, Membership, PayrollItem, PayrollLineRow, PayrollRun, PayrollStatus, StatutoryRule, TaskAllocation,
   Alert, AuditEntry, Block, DailyReport, DeviceStatus, FarmConfig, ImportCandidate, ImportMessage, Instruction,
-  InstructionAck, Meter, MeterReading, Problem, Profile, Rainfall, Session, Target,
+  InstructionAck, Meter, AugerCheck, IrrigationDecision, IrrigationField, ProgramWeek, MeterReading, Problem, Profile, Rainfall, Session, Target,
 } from './types';
 
 export interface SessionPayload {
@@ -19,6 +19,11 @@ export interface AttendancePayload {
 export interface ReportPayload {
   id: string; farm_id?: string; farm_date: string; no_irrigation?: boolean; no_irrigation_reason?: string | null;
   no_irrigation_note?: string | null; comments?: string | null; submitted_at?: string;
+}
+
+export interface DecisionPayload {
+  decision_date: string; status: 'approved' | 'adjusted' | 'skipped'; title: string; minutes_per_block: number | null; blocks_simultaneous?: number;
+  target_litres_per_tree: number | null; special_notes: string | null; note?: string | null; proposal: unknown; final: unknown; checklist?: string[];
 }
 
 /** Thrown for errors the server will never accept (validation, permissions). Network errors are plain Error. */
@@ -128,5 +133,13 @@ export interface Api {
   savePayrollRun(p: { id?: string; name?: string; frequency?: string; period_start?: string; period_end?: string; employee_filter?: string; totals: Record<string, number>; engine_version: string; issues_count: number; notes?: string | null; lines: Omit<PayrollLineRow, 'run_id'>[] }): Promise<string>;
   setPayrollStatus(runId: string, status: PayrollStatus, reference?: string | null, proofPath?: string | null): Promise<void>;
   bankDetails(purpose: string): Promise<BankDetails[]>;
+  // irrigation program & daily decision
+  listFields(): Promise<IrrigationField[]>;
+  listProgram(from: string, to: string): Promise<ProgramWeek[]>;
+  saveProgramWeeks(rows: ProgramWeek[]): Promise<void>;
+  listAugerChecks(from: string, to: string): Promise<AugerCheck[]>;
+  addAugerCheck(c: AugerCheck): Promise<void>;
+  listDecisions(from: string, to: string): Promise<IrrigationDecision[]>;
+  approveIrrigationDecision(p: DecisionPayload): Promise<string>;
   assistant(messages: unknown[]): Promise<{ content: any[]; stop_reason: string }>;
 }
