@@ -9,10 +9,11 @@ import type {
   Activity, WorkLocation, AttendanceCorrection, AttendanceException, AttendanceSession, Employee, EmployeeConfidential, EmployeeTerms, LeaveAdjustment,
   LeaveRequest, PayrollItem, PayrollLineRow, PayrollRun, Block, DailyReport, FarmConfig, ImportCandidate, ImportMessage, Instruction, InstructionAck, Meter, MeterReading,
   Problem, Profile, Rainfall, Session, Target, AuditEntry, DeviceStatus,
-  AugerCheck, IrrigationDecision, IrrigationField, ProgramWeek, SprayApplication, SprayProgram,
+  AugerCheck, IrrigationDecision, IrrigationField, ProgramWeek, SprayApplication, SprayProgram, ProgramDone, ProgramItem,
 } from './types';
 import { DEMO_PROGRAM } from './demoProgram';
 import { demoSprayProgram } from './demoSpray';
+import { DEMO_FERT_PROGRAM } from './demoFert';
 import { blockOn, instructionOn, targetOn } from '../lib/calc';
 import { saDate, uuid } from '../lib/format';
 import { ZA_RULES } from '../lib/statutory';
@@ -25,6 +26,7 @@ interface DemoDb {
   devices: DeviceStatus[]; currentUser: string | null;
   irr?: { fields: IrrigationField[]; weeks: ProgramWeek[]; augers: AugerCheck[]; decisions: IrrigationDecision[] };
   spray?: { program: SprayProgram; applications: SprayApplication[] };
+  fert?: { items: ProgramItem[]; done: ProgramDone[] };
   layoutV?: number;
   hr: { employees: Employee[]; confidential: EmployeeConfidential[]; terms: EmployeeTerms[]; attendance: AttendanceSession[]; exceptions: AttendanceException[];
         corrections: AttendanceCorrection[]; activities: Activity[]; locations?: WorkLocation[]; allocations: any[]; leave: LeaveRequest[]; leaveAdj: LeaveAdjustment[]; items: PayrollItem[];
@@ -129,6 +131,7 @@ export function createDemoApi(): Api {
   db.config.settings.irrigation_rules ??= { emitter_lph: 30, skip_rain_mm_48h: 15, reduce_rain_mm_48h: 6, reduce_factor: 0.5, auger_wet: 0, auger_moist: 0.5, auger_slightly_moist: 1, auger_dry: 1, auger_valid_days: 2, tree_area_m2: 32 };
   const irr = () => db.irr!;
   db.spray ??= { program: demoSprayProgram(), applications: [] };
+  db.fert ??= { items: DEMO_FERT_PROGRAM, done: [] };
   db.config.settings.spray ??= { tank_litres: 1000 };
   if ((db.layoutV ?? 0) < 2) {   // real block layout (Mabili Irrigation design): area, trees, design flow, shift, field
     const L: Record<string, [number, number, number, number, string, string]> = {
@@ -468,6 +471,9 @@ export function createDemoApi(): Api {
     async saveSprayStep(id, ch) { requireAdmin(); const st = db.spray!.program.steps.find((x) => x.id === id); if (st) Object.assign(st, ch); save(); },
     async listSprayApplications(a, b) { return delay(db.spray!.applications.filter((x) => x.applied_on >= a && x.applied_on <= b).sort((x, y) => y.applied_on.localeCompare(x.applied_on))); },
     async addSprayApplication(x) { if (!me()) throw new PermanentError('Not signed in'); if (!db.spray!.applications.some((y) => y.id === x.id)) db.spray!.applications.push({ ...x, recorded_by: db.currentUser }); save(); },
+    async listProgramItems() { return delay(db.fert!.items); },
+    async listProgramDone(a, b) { return delay(db.fert!.done.filter((d) => d.done_on >= a && d.done_on <= b)); },
+    async addProgramDone(d) { if (!me()) throw new PermanentError('Not signed in'); if (!db.fert!.done.some((x) => x.id === d.id)) db.fert!.done.push({ ...d, recorded_by: db.currentUser }); save(); },
     async assistant() { throw new PermanentError('The AI assistant needs the live FM360 server (Supabase "assistant" function and an Anthropic API key). It is not available in demo mode.'); },
   };
   return api;

@@ -16,6 +16,7 @@ import { LabourCostPage, PayrollPage } from './Payroll';
 import { AssistantPage } from './Assistant';
 import { ProgramApprovalCard } from '../components/ProgramCard';
 import { SprayPage } from '../components/Spray';
+import { FertiliserPage, ProgramReminders } from '../components/Fertiliser';
 
 export interface FarmData { sessions: Session[]; reports: DailyReport[]; rain: Rainfall[]; instructions: Instruction[]; problems: Problem[] }
 
@@ -46,6 +47,7 @@ export function AdminRoutes() {
         <NavLink to="/admin/import">WhatsApp import</NavLink>
         <NavLink to="/admin/water">Water sources</NavLink>
         <NavLink to="/admin/spray">Spray program</NavLink>
+        <NavLink to="/admin/fertiliser">Fertiliser program</NavLink>
         <div className="section">People & payroll</div>
         <NavLink to="/admin/people">People dashboard</NavLink>
         <NavLink to="/admin/employees">Employees</NavLink>
@@ -70,6 +72,7 @@ export function AdminRoutes() {
           <Route path="import" element={<ImportPage />} />
           <Route path="water" element={<WaterSourcesPage />} />
           <Route path="spray" element={<SprayPage />} />
+          <Route path="fertiliser" element={<FertiliserPage />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="users" element={<UsersPage />} />
           <Route path="audit" element={<AuditPage />} />
@@ -134,6 +137,7 @@ function Dashboard({ alerts }: { alerts: { code: string; severity: string; farm_
       </div>
 
       {date === today && <ProgramApprovalCard date={date} />}
+      {date === today && <ProgramReminders />}
 
       <div className={'status-hero ' + light.light}>
         <div style={{ fontSize: '2rem' }}>{{ green: '●', orange: '▲', red: '■', grey: '○' }[light.light]}</div>

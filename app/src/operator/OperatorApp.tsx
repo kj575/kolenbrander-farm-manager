@@ -9,6 +9,7 @@ import { PhotoCapture, Stepper } from '../components/common';
 import { AttendanceScreen, AttendanceTile, TasksScreen } from './Attendance';
 import { AugerScreen } from './Auger';
 import { SprayScreen } from '../components/Spray';
+import { ProgramReminders } from '../components/Fertiliser';
 import { LevyProgramCard, ShiftTable } from '../components/ProgramCard';
 
 // ---------------------------------------------------------------------
@@ -167,6 +168,7 @@ function Home() {
       )}
 
       <AttendanceTile />
+      <ProgramReminders compact />
       <div className="op-tiles">
         <button className="big-btn white" onClick={() => nav('/levy/tasks')}>🧑‍🌾 Daily tasks</button>
         <button className="big-btn white" onClick={() => nav('/levy/rain')}>🌧 Rainfall</button>

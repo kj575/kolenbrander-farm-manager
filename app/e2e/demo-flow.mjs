@@ -41,6 +41,14 @@ ok(true, 'auger check saved for one field (feel at 3 depths)');
 await page.click('text=← Back');
 await page.waitForSelector('[data-testid=levy-program]');
 
+// ---- Fertiliser reminders (Agriwiz): Levy sees this week's application and records it ----
+ok(await page.isVisible('[data-testid=program-reminders] >> text=Potassium (nut fill)'), 'Levy reminded of this week\'s fertiliser (potassium)');
+ok(await page.isVisible('[data-testid=program-reminders] >> text=348 g'), 'average of the 3 fields: 348 g per tree');
+await page.click('[data-testid=program-item]:has-text("Potassium (nut fill)") >> text=Mark done');
+await page.click('[data-testid=program-item]:has-text("Potassium (nut fill)") >> button:has-text("Save")');
+await page.waitForSelector('[data-testid=program-item]:has-text("Potassium (nut fill)") >> text=✓ Done');
+ok(true, 'fertiliser application recorded by Levy');
+
 // ---- Spraying: Levy sees the mix per tank for the next spray and records it ----
 await page.click('text=🧪 Spraying');
 await page.waitForSelector('[data-testid=spray-mix]');
@@ -269,6 +277,11 @@ await page.waitForSelector('text=Spray records');
 ok(await page.isVisible('text=✓ Sprayed') && await page.isVisible('text=Fruit Development') , 'spray program page shows the recorded spray and what comes next');
 ok(await page.isVisible('text=Harvest allowed from'), 'withholding period tracked');
 await page.screenshot({ path: `${out}/admin-spray.png`, fullPage: true });
+await page.goto(BASE + '/admin/fertiliser');
+await page.waitForSelector('h1:has-text("Fertiliser program")');
+await page.click('text=earlier items');
+ok(await page.isVisible('text=Post-harvest fertiliser') && await page.isVisible('[data-testid=program-item]:has-text("Potassium (nut fill)") >> text=✓ Done'), 'fertiliser program page: whole season, with what was done');
+await page.screenshot({ path: `${out}/admin-fertiliser.png`, fullPage: true });
 await page.screenshot({ path: `${out}/levy-approved.png`, fullPage: true });
 await browser.close();
 console.log('ALL E2E CHECKS PASSED');

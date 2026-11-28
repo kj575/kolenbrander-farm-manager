@@ -215,7 +215,7 @@ export function createSupabaseApi(url: string, anonKey: string): Api {
     async listMeterReadings(meterId) { let q = from('meter_readings').select().order('read_at', { ascending: false }).limit(500); if (meterId) q = q.eq('meter_id', meterId); return num(check(await q) as any[], ['reading', 'pump_hours']); },
     async addMeterReading(r) { check(await from('meter_readings').insert({ ...r, recorded_by: await uid() })); },
     async exportAll() {
-      const tables = ['varieties', 'orchards', 'blocks', 'irrigation_targets', 'meters', 'rain_gauges', 'app_settings', 'farm_members', 'instructions', 'instruction_acks', 'irrigation_fields', 'irrigation_program_weeks', 'auger_checks', 'irrigation_decisions', 'spray_programs', 'spray_steps', 'spray_step_products', 'spray_applications',
+      const tables = ['varieties', 'orchards', 'blocks', 'irrigation_targets', 'meters', 'rain_gauges', 'app_settings', 'farm_members', 'instructions', 'instruction_acks', 'irrigation_fields', 'irrigation_program_weeks', 'auger_checks', 'irrigation_decisions', 'spray_programs', 'spray_steps', 'spray_step_products', 'spray_applications', 'farm_program_items', 'farm_program_products', 'farm_program_done',
         'irrigation_sessions', 'session_blocks', 'daily_reports', 'rainfall', 'problems', 'audit_log', 'import_batches', 'import_candidates', 'import_messages',
         'meter_readings', 'employees', 'employee_terms', 'attendance_sessions', 'attendance_exceptions', 'attendance_corrections', 'activities', 'work_locations', 'task_allocations',
         'leave_requests', 'leave_adjustments', 'payroll_items', 'payroll_runs', 'payroll_lines'];
@@ -319,6 +319,18 @@ export function createSupabaseApi(url: string, anonKey: string): Api {
     async listSprayApplications(a, b) { try { return num(check(await from('spray_applications').select().gte('applied_on', a).lte('applied_on', b).order('applied_on', { ascending: false })) as any[], ['hectares', 'water_litres']) as any; } catch { return []; } },
     async addSprayApplication(x) {
       const { error, status } = await sb.from('spray_applications').insert({ ...x, farm_id: (x as any).farm_id ?? F(), recorded_by: await uid() });
+      if (error?.code === '23505') return; check({ data: null, error, status });
+    },
+    async listProgramItems() {
+      try {
+        const items = check(await from('farm_program_items').select().eq('active', true).order('item_date').order('sort_order')) as any[];
+        const prods = num(await all('farm_program_products'), ['kg_per_ha', 'g_per_plant']);
+        return items.map((i) => ({ ...i, products: prods.filter((p: any) => p.item_id === i.id).sort((a: any, b: any) => a.sort_order - b.sort_order) }));
+      } catch { return []; }   // migration 7 not run yet
+    },
+    async listProgramDone(a, b) { try { return check(await from('farm_program_done').select().gte('done_on', a).lte('done_on', b)) as any; } catch { return []; } },
+    async addProgramDone(d) {
+      const { error, status } = await sb.from('farm_program_done').insert({ ...d, farm_id: (d as any).farm_id ?? F(), recorded_by: await uid() });
       if (error?.code === '23505') return; check({ data: null, error, status });
     },
     async assistant(messages) {

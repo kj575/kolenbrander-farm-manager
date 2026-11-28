@@ -82,6 +82,12 @@ together for the day.
 Press **NO IRRIGATION TODAY**, choose why (rain, maintenance, no water,
 instruction from the boss…) and press **SAVE**.
 
+## Fertiliser & orchard tasks
+
+The **🌱 Fertiliser & orchard tasks** cards on the home screen show what the Agriwiz program says for this week
+(and anything not done yet). For fertiliser it shows **how much per tree** and how much for all blocks (kg and
+50 kg bags). It's the same amount for every block. When it's done, tap **✓ Mark done**, check the kg used, and **Save**.
+
 ## Spraying
 
 Tap **🧪 Spraying**. The next spray in Martin's program is chosen. Tick the blocks you will spray: the app shows how

@@ -2,7 +2,7 @@ import type {
   Activity, AttendanceCorrection, AttendanceException, AttendanceSession, BankDetails, Employee, EmployeeConfidential, EmployeeTerms,
   LeaveAdjustment, LeaveRequest, Member, WorkLocation, Membership, PayrollItem, PayrollLineRow, PayrollRun, PayrollStatus, StatutoryRule, TaskAllocation,
   Alert, AuditEntry, Block, DailyReport, DeviceStatus, FarmConfig, ImportCandidate, ImportMessage, Instruction,
-  InstructionAck, Meter, AugerCheck, SprayApplication, SprayProgram, IrrigationDecision, IrrigationField, ProgramWeek, MeterReading, Problem, Profile, Rainfall, Session, Target,
+  InstructionAck, Meter, AugerCheck, SprayApplication, SprayProgram, ProgramDone, ProgramItem, IrrigationDecision, IrrigationField, ProgramWeek, MeterReading, Problem, Profile, Rainfall, Session, Target,
 } from './types';
 
 export interface SessionPayload {
@@ -147,5 +147,9 @@ export interface Api {
   saveSprayStep(id: number, changes: { planned_from?: string | null; notes?: string | null }): Promise<void>;
   listSprayApplications(from: string, to: string): Promise<SprayApplication[]>;
   addSprayApplication(a: SprayApplication): Promise<void>;
+  // fertiliser program & orchard tasks
+  listProgramItems(): Promise<ProgramItem[]>;
+  listProgramDone(from: string, to: string): Promise<ProgramDone[]>;
+  addProgramDone(d: ProgramDone): Promise<void>;
   assistant(messages: unknown[]): Promise<{ content: any[]; stop_reason: string }>;
 }

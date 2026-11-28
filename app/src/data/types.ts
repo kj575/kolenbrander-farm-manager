@@ -202,3 +202,16 @@ export interface SprayApplication {
   products: { trade_name: string; quantity: number; unit: string; phi_days: number | null }[]; sprayed_by: string | null; wind: string | null; notes: string | null;
   photo_path: string | null; recorded_by?: string | null; created_at?: string;
 }
+
+// ---------------------------------------------------------------------
+// Advisor's fertiliser program, foliar feeding and orchard tasks
+// ---------------------------------------------------------------------
+export interface ProgramProduct { product: string; field_code: string; kg_per_ha: number; g_per_plant: number | null; sort_order: number }
+export interface ProgramItem {
+  id: number; item_date: string; kind: 'fertiliser' | 'foliar' | 'soil' | 'task'; title: string; details: string | null; field_codes: string[];
+  sort_order: number; source: string | null; products: ProgramProduct[];
+}
+export interface ProgramDone {
+  id: string; item_id: number; done_on: string; status: 'done' | 'skipped'; products: { product: string; kg: number }[]; block_codes: string[];
+  done_by: string | null; notes: string | null; recorded_by?: string | null; created_at?: string;
+}

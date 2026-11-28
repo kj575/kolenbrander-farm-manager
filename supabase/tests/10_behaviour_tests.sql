@@ -276,3 +276,19 @@ values (gen_random_uuid(), '0f360000-0000-4000-8000-00000000f001', (select id fr
 update spray_step_products set dose = 1;
 do $$ begin assert not exists (select 1 from spray_step_products where dose = 1 and trade_name = 'Samurai 20 SC'), 'Levy cannot change the spray program'; end $$;
 reset role;
+
+-- FERTILISER PROGRAM (migration 7)
+set role authenticated;
+set request.jwt.claim.sub = 'b0000000-0000-0000-0000-000000000002';   -- Levy
+do $$ begin
+  assert (select count(*) from farm_program_items) = 31, '31 program items (fertiliser, foliar, tasks)';
+  assert (select count(*) from farm_program_items where kind = 'fertiliser') = 7, '7 fertiliser applications';
+  assert (select round(avg(kg_per_ha), 1) from farm_program_products p join farm_program_items i on i.id = p.item_id
+          where i.item_date = '2026-11-23' and p.product like 'K2SO4%') = 108.9, 'late-Nov potassium: average of the 3 fields = 108.9 kg/ha';
+end $$;
+insert into farm_program_done(id, farm_id, item_id, done_on, products, recorded_by)
+values (gen_random_uuid(), '0f360000-0000-4000-8000-00000000f001', (select id from farm_program_items where item_date = '2026-11-23' and kind = 'fertiliser'), '2026-11-28',
+        '[{"product":"K2SO4 (42% K)","kg":1100}]', 'b0000000-0000-0000-0000-000000000002');
+update farm_program_products set kg_per_ha = 0;
+do $$ begin assert not exists (select 1 from farm_program_products where kg_per_ha = 0), 'Levy cannot change the program'; end $$;
+reset role;
