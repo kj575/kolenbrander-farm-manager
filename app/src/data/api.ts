@@ -151,5 +151,11 @@ export interface Api {
   listProgramItems(): Promise<ProgramItem[]>;
   listProgramDone(from: string, to: string): Promise<ProgramDone[]>;
   addProgramDone(d: ProgramDone): Promise<void>;
+  // phone notifications
+  pushStatus(): Promise<{ configured: boolean; pg_net: boolean; pg_cron: boolean; my_devices: number; last: { title: string; recipients: number; via: string; at: string } | null }>;
+  pushPublicKey(): Promise<string | null>;
+  savePushSubscription(endpoint: string, p256dh: string, auth: string, userAgent: string): Promise<void>;
+  sendTestPush(): Promise<number>;
+  setPushConfig(url: string, secret: string, publicKey: string): Promise<void>;
   assistant(messages: unknown[]): Promise<{ content: any[]; stop_reason: string }>;
 }

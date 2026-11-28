@@ -333,6 +333,11 @@ export function createSupabaseApi(url: string, anonKey: string): Api {
       const { error, status } = await sb.from('farm_program_done').insert({ ...d, farm_id: (d as any).farm_id ?? F(), recorded_by: await uid() });
       if (error?.code === '23505') return; check({ data: null, error, status });
     },
+    async pushStatus() { return check(await sb.rpc('push_status')) as any; },
+    async pushPublicKey() { return (check(await sb.rpc('push_public_key')) as string | null) ?? null; },
+    async savePushSubscription(endpoint, p256dh, auth, ua) { check(await sb.rpc('save_push_subscription', { p_endpoint: endpoint, p_p256dh: p256dh, p_auth: auth, p_user_agent: ua })); },
+    async sendTestPush() { return check(await sb.rpc('send_test_push')) as number; },
+    async setPushConfig(url, secret, publicKey) { check(await sb.rpc('set_push_config', { p_url: url, p_secret: secret, p_public_key: publicKey })); },
     async assistant(messages) {
       const { data, error } = await sb.functions.invoke('assistant', { body: { farm_id: F(), messages } });
       if (error) throw new Error(error.message); if (data?.error) throw new Error(data.error);

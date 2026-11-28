@@ -192,3 +192,19 @@ records there.
 - Verify the 2026/27 PAYE table against SARS (Farm settings → Statutory rules shows it as "verify"), and run the first payroll in parallel with an established South African payroll system before paying from FM360 figures.
 - Complete the POPIA steps in `docs/PAYROLL_AND_POPIA.md` (privacy notice to employees, information officer).
 - Add the backup secrets in GitHub (Settings → Secrets and variables → Actions).
+
+## Phone notifications (web push)
+
+FM360 sends notifications through the app's own Cloudflare function (`app/functions/api/push.ts`, deployed
+automatically with the app). The database decides who gets what (migration 8) and calls that function with `pg_net`.
+
+1. **Supabase → SQL Editor:** run `supabase/migrations/20261128000008_phone_notifications.sql`. The last line should
+   show `pg_net: true` and `pg_cron: true` (if not, enable them under Database → Extensions and run it again).
+2. **FM360 → Farm settings → Phone notifications → Set up notifications** (farm owner). FM360 makes new keys on your
+   phone and shows 3 values.
+3. **Cloudflare → Workers & Pages → the FM360 project → Settings → Variables and Secrets:** add `PUSH_SECRET`,
+   `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` (type Secret, Production). Then **Deployments → Retry deployment**.
+4. **On each phone:** iPhone (iOS 16.4+): Share → *Add to Home Screen*, open FM360 from the home screen, sign in,
+   tap **Turn on notifications**, then **Send me a test** in Farm settings. Android/Chrome works directly.
+
+If a phone is used by two people, it belongs to whoever signed in last.

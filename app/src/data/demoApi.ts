@@ -474,6 +474,11 @@ export function createDemoApi(): Api {
     async listProgramItems() { return delay(db.fert!.items); },
     async listProgramDone(a, b) { return delay(db.fert!.done.filter((d) => d.done_on >= a && d.done_on <= b)); },
     async addProgramDone(d) { if (!me()) throw new PermanentError('Not signed in'); if (!db.fert!.done.some((x) => x.id === d.id)) db.fert!.done.push({ ...d, recorded_by: db.currentUser }); save(); },
+    async pushStatus() { return delay({ configured: false, pg_net: false, pg_cron: false, my_devices: 0, last: null }); },
+    async pushPublicKey() { return null; },
+    async savePushSubscription() { throw new PermanentError('Phone notifications need the live FM360 server.'); },
+    async sendTestPush() { throw new PermanentError('Phone notifications need the live FM360 server.'); },
+    async setPushConfig() { throw new PermanentError('Phone notifications need the live FM360 server.'); },
     async assistant() { throw new PermanentError('The AI assistant needs the live FM360 server (Supabase "assistant" function and an Anthropic API key). It is not available in demo mode.'); },
   };
   return api;

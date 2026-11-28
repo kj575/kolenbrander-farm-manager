@@ -4,6 +4,7 @@ import type { Block, FarmRole, Meter, MeterKind } from '../data/types';
 import { blocksOn, targetOn } from '../lib/calc';
 import { addDays, fmtDate, fmtDateTime, fmtNum, saDate, uuid, weekStart } from '../lib/format';
 import { Photo, useAsync } from '../components/common';
+import { NotificationsCard } from '../components/Notifications';
 import { DEFAULT_RULES, FEEL_LABELS } from '../lib/irrigationPlan';
 import type { IrrigationRules } from '../data/types';
 
@@ -43,6 +44,7 @@ export function SettingsPage() {
         {!ro && <button className="btn" onClick={() => run(() => api.saveFarm(farm), 'Farm saved')}>Save farm</button>}
       </div>
       <PayrollPrivacyCard ro={ro} onSaved={(m) => run(async () => {}, m)} />
+      <NotificationsCard />
       <IrrigationProgramCard ro={ro} />
       <LocationsCard ro={ro} />
       <ActivitiesCard ro={ro} />

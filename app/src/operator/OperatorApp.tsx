@@ -10,6 +10,7 @@ import { AttendanceScreen, AttendanceTile, TasksScreen } from './Attendance';
 import { AugerScreen } from './Auger';
 import { SprayScreen } from '../components/Spray';
 import { ProgramReminders } from '../components/Fertiliser';
+import { NotifyBanner } from '../components/Notifications';
 import { LevyProgramCard, ShiftTable } from '../components/ProgramCard';
 
 // ---------------------------------------------------------------------
@@ -126,6 +127,7 @@ function Home() {
       <h1>Hello {profile.full_name.split(' ')[0]}</h1>
       <div className="muted mb">{fmtDateLong(today)}</div>
 
+      <NotifyBanner />
       <LevyProgramCard onAuger={() => nav('/levy/auger')} approvedInstructionId={setApprovedId} />
 
       {instr && (

@@ -292,3 +292,39 @@ values (gen_random_uuid(), '0f360000-0000-4000-8000-00000000f001', (select id fr
 update farm_program_products set kg_per_ha = 0;
 do $$ begin assert not exists (select 1 from farm_program_products where kg_per_ha = 0), 'Levy cannot change the program'; end $$;
 reset role;
+
+-- PHONE NOTIFICATIONS (migration 8)
+set role authenticated;
+set request.jwt.claim.sub = 'b0000000-0000-0000-0000-000000000002';   -- Levy's phone
+select save_push_subscription('https://web.push.apple.com/levy', 'BLevyKey', 'levyauth', 'iPhone');
+set request.jwt.claim.sub = 'a0000000-0000-0000-0000-000000000001';   -- owner's phone
+select save_push_subscription('https://web.push.apple.com/owner', 'BOwnerKey', 'ownerauth', 'iPhone');
+do $$ begin assert (select count(*) from push_subscriptions) = 1, 'each person sees only their own phones'; end $$;
+select pg_temp.expect_error($$select set_push_config('http://x', 'short', 'k')$$, 'Invalid');
+set request.jwt.claim.sub = 'b0000000-0000-0000-0000-000000000002';
+select pg_temp.expect_error($$select set_push_config('https://fm360.pages.dev/api/push', repeat('s', 32), repeat('k', 87))$$, 'Only a farm owner');
+-- Levy saves a soil check → management is told
+insert into auger_checks(id, farm_id, check_date, field_code, depth_0_20, depth_20_40, depth_40_60, recorded_by)
+values (gen_random_uuid(), '0f360000-0000-4000-8000-00000000f001', '2026-11-29', 'A4', 'dry', 'moist', 'wet', 'b0000000-0000-0000-0000-000000000002');
+reset role;
+do $$ declare l push_log; begin
+  select * into l from push_log where kind = 'auger' order by id desc limit 1;
+  assert l.recipients = 1 and l.body like 'Mac-A4: moist at 20–40 cm, wet at 40–60 cm.%', format('auger push to management %s', row_to_json(l));
+  assert l.delivered_via = 'not set up', 'not sent until set up';
+end $$;
+-- owner sets up delivery, approves → Levy is told (not the owner who approved)
+set role authenticated;
+set request.jwt.claim.sub = 'a0000000-0000-0000-0000-000000000001';
+select set_push_config('https://fm360.pages.dev/api/push', repeat('s', 32), repeat('k', 87));
+select approve_irrigation_decision(jsonb_build_object('farm_id','0f360000-0000-4000-8000-00000000f001','decision_date','2026-11-29','status','approved',
+  'minutes_per_block', 40, 'target_litres_per_tree', 45, 'final', '{"minutes_per_block":40,"litres_per_tree":45}'::jsonb, 'proposal', '{}'::jsonb));
+do $$ begin assert (select push_public_key()) = repeat('k', 87), 'phones get the public key'; end $$;
+reset role;
+do $$ declare l push_log; begin
+  select * into l from push_log where kind = 'decision' order by id desc limit 1;
+  assert l.title = '✅ Irrigation approved — go ahead' and l.body = 'All blocks 40 min (about 45 L per tree).' and l.recipients = 1, format('decision push %s', row_to_json(l));
+  assert l.delivered_via = 'pg_net not available', 'would be sent through pg_net on Supabase';
+  assert (select count(*) from private.push_config) = 1;
+end $$;
+-- morning job: today already has a decision and a soil check (earlier tests), so nothing to remind
+do $$ begin assert fm360_morning_push() = 0, 'no reminders when approval and soil check are done'; end $$;

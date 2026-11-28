@@ -17,6 +17,7 @@ import { AssistantPage } from './Assistant';
 import { ProgramApprovalCard } from '../components/ProgramCard';
 import { SprayPage } from '../components/Spray';
 import { FertiliserPage, ProgramReminders } from '../components/Fertiliser';
+import { NotifyBanner } from '../components/Notifications';
 
 export interface FarmData { sessions: Session[]; reports: DailyReport[]; rain: Rainfall[]; instructions: Instruction[]; problems: Problem[] }
 
@@ -136,6 +137,7 @@ function Dashboard({ alerts }: { alerts: { code: string; severity: string; farm_
         </div>
       </div>
 
+      {date === today && <NotifyBanner />}
       {date === today && <ProgramApprovalCard date={date} />}
       {date === today && <ProgramReminders />}
 
