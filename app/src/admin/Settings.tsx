@@ -280,6 +280,7 @@ function ActivitiesCard({ ro }: { ro: boolean }) {
   const [cat, setCat] = useState<'crop' | 'general' | 'household' | 'business' | 'other'>('crop');
   return (
     <div className="card"><h3>Jobs (for daily tasks & labour cost)</h3>
+      <p className="small muted">If a job is missing, the supervisor can choose "Other…" and type it. Typed jobs appear in Labour cost as "Other – …"; add frequent ones here as permanent jobs.</p>
       <div className="row">{(acts.data ?? []).map((a) => <span key={a.id} className={'badge ' + (a.active ? 'green' : '')} style={{ cursor: ro ? 'default' : 'pointer' }} onClick={async () => { if (ro) return; await api.saveActivity({ ...a, active: !a.active }); acts.reload(); }}>{a.name}{a.active ? '' : ' (off)'}</span>)}</div>
       {!ro && <div className="row mt"><input placeholder="New job, e.g. Pruning" value={name} onChange={(e) => setName(e.target.value)} style={{ width: 220 }} />
         <select value={cat} onChange={(e) => setCat(e.target.value as any)} style={{ width: 160 }}><option value="crop">Crop / orchard work</option><option value="general">General</option><option value="household">Household</option><option value="business">Other business</option><option value="other">Other</option></select>

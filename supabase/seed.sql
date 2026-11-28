@@ -121,7 +121,8 @@ begin
   on conflict do nothing;
   insert into activities(farm_id, code, name, category) values
     (f, 'domestic', 'Domestic / garden work', 'household'), (f, 'depot_work', 'Depot work', 'business'),
-    (f, 'driving', 'Driving / transport', 'business'), (f, 'maintenance', 'Maintenance & repairs', 'general')
+    (f, 'driving', 'Driving / transport', 'business'), (f, 'maintenance', 'Maintenance & repairs', 'general'),
+    (f, 'other', 'Other (type it in)', 'other')
   on conflict do nothing;
   update activities set category = 'general' where farm_id = f and code in ('general', 'pump_maintenance', 'dam_maintenance');
 end $$;

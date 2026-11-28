@@ -43,6 +43,8 @@ create or replace function seed_farm_locations(f uuid) returns void language plp
 begin
   insert into work_locations(farm_id, name, kind, cost_centre, sort_order)
   values (f, 'Main farm', 'orchard', 'farm', 1) on conflict do nothing;
+  insert into activities(farm_id, code, name, category) values
+    (f, 'general', 'General farm work', 'general'), (f, 'other', 'Other (type it in)', 'other') on conflict do nothing;
 end $$;
 revoke execute on function seed_farm_locations(uuid) from public, anon, authenticated;
 
@@ -81,7 +83,8 @@ begin
     (f, 'domestic', 'Domestic / garden work', 'household'),
     (f, 'depot_work', 'Depot work', 'business'),
     (f, 'driving', 'Driving / transport', 'business'),
-    (f, 'maintenance', 'Maintenance & repairs', 'general')
+    (f, 'maintenance', 'Maintenance & repairs', 'general'),
+    (f, 'other', 'Other (type it in)', 'other')
   on conflict do nothing;
   update activities set category = 'general' where farm_id = f and code in ('general', 'pump_maintenance', 'dam_maintenance');
 end $$;

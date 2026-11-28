@@ -57,9 +57,14 @@ export function attendanceSummary(inp: PayrollInputs, start: string, end: string
 
 /** Turns stored task allocations into labour-cost inputs (with work place and cost centre) plus each employee's usual job. */
 export function labourInputs(employees: Employee[], allocs: TaskAllocation[], acts: Activity[], locs: WorkLocation[]) {
-  const act = (id?: number | null) => acts.find((a) => a.id === id)?.name ?? '?';
+  const act = (id?: number | null, notes?: string | null) => {
+    const a = acts.find((x) => x.id === id);
+    if (a?.code === 'other') return `Other – ${notes?.trim() || 'not described'}`;          // typed in by the supervisor
+    if (notes?.startsWith('Other: ')) return `Other – ${notes.slice(7).trim()}`;
+    return a?.name ?? '?';
+  };
   const loc = (id?: number | null) => locs.find((l) => l.id === id);
-  const allocations: AllocationIn[] = allocs.map((a) => ({ employee_id: a.employee_id, work_date: a.work_date, activity: act(a.activity_id), block_code: a.block_code, hours: a.hours, void: a.void,
+  const allocations: AllocationIn[] = allocs.map((a) => ({ employee_id: a.employee_id, work_date: a.work_date, activity: act(a.activity_id, a.notes), block_code: a.block_code, hours: a.hours, void: a.void,
     location: loc(a.location_id)?.name ?? null, costCentre: (loc(a.location_id)?.cost_centre ?? undefined) as CostCentre | undefined }));
   const defaults: Record<string, LabourDefault> = {};
   for (const e of employees) { const l = loc(e.default_location_id); if (l) defaults[e.id] = { location: l.name, costCentre: l.cost_centre, activity: e.default_activity_id ? act(e.default_activity_id) : 'General work' }; }

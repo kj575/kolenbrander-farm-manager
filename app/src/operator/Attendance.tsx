@@ -295,6 +295,8 @@ export function TasksScreen() {
   const [allocs, setAllocs] = useState<TaskAllocation[]>([]);
   const [location, setLocation] = useState<number | null>(null);
   const [activity, setActivity] = useState<number | null>(null);
+  const [otherMode, setOtherMode] = useState(false);
+  const [otherText, setOtherText] = useState('');
   const [block, setBlock] = useState('');
   const [hours, setHours] = useState<number>(0);
   const [selected, setSelected] = useState<string[]>([]);
@@ -327,17 +329,29 @@ export function TasksScreen() {
     await store(ready.map((e) => ({ id: uuid(), employee_id: e.id, work_date: today, activity_id: e.default_activity_id!, location_id: e.default_location_id!, block_code: null, hours: null, notes: 'usual job' })),
       `✓ ${ready.length} employee(s) allocated to their usual place and job`);
   };
+  // "Other…": the farm's 'other' job if it exists, otherwise 'general' with the description marked "Other: …"
+  const otherAct = activities.find((a) => a.code === 'other');
+  const fallbackAct = otherAct ?? activities.find((a) => a.code === 'general') ?? activities[0];
+  const jobChosen = otherMode ? otherText.trim().length >= 3 && !!fallbackAct : !!activity;
   const save = async () => {
-    if (!activity || (!location && !noPlaces) || !selected.length) return;
-    await store(selected.map((employee_id) => ({ id: uuid(), employee_id, work_date: today, activity_id: activity, location_id: location, block_code: loc?.kind === 'orchard' || noPlaces ? block || null : null, hours: hours > 0 ? hours : null, notes: null })),
-      `✓ ${selected.length} employee(s): ${activities.find((a) => a.id === activity)?.name}${loc ? ` at ${loc.name}` : ''}`);
+    if (!jobChosen || (!location && !noPlaces) || !selected.length) return;
+    const actId = otherMode ? fallbackAct!.id : activity!;
+    const notes = otherMode ? (otherAct ? otherText.trim() : `Other: ${otherText.trim()}`) : null;
+    await store(selected.map((employee_id) => ({ id: uuid(), employee_id, work_date: today, activity_id: actId, location_id: location, block_code: loc?.kind === 'orchard' || noPlaces ? block || null : null, hours: hours > 0 ? hours : null, notes })),
+      `✓ ${selected.length} employee(s): ${otherMode ? otherText.trim() : activities.find((a) => a.id === activity)?.name}${loc ? ` at ${loc.name}` : ''}`);
+    if (otherMode) { setOtherMode(false); setOtherText(''); }
   };
-  const actName = (id: number) => activities.find((a) => a.id === id)?.name ?? '?';
+  const actName = (id: number, notes?: string | null) => {
+    const a = activities.find((x) => x.id === id);
+    if (a?.code === 'other') return `Other – ${notes || 'not described'}`;
+    if (notes?.startsWith('Other: ')) return `Other – ${notes.slice(7)}`;
+    return a?.name ?? '?';
+  };
   const locName = (id?: number | null) => locations.find((l) => l.id === id)?.name ?? '';
   // jobs that fit the chosen place first (household jobs at the house, business jobs at the depot, crop jobs in the orchard)
   const fits = (a: Activity) => !loc ? true : loc.kind === 'house' ? a.category === 'household' || a.category === 'general'
     : loc.kind === 'depot' ? a.category === 'business' || a.category === 'general' : a.category !== 'household' && a.category !== 'business';
-  const sortedActs = [...activities].sort((a, b) => Number(fits(b)) - Number(fits(a)));
+  const sortedActs = activities.filter((a) => a.code !== 'other').sort((a, b) => Number(fits(b)) - Number(fits(a)));
 
   return (
     <>
@@ -354,25 +368,28 @@ export function TasksScreen() {
       )}
       <div className="card">
         {!noPlaces && <div className="step">1 · Where?</div>}
-        <div className="op-tiles">{locations.map((l) => <button key={l.id} className={'choice' + (location === l.id ? ' on' : '')} style={{ margin: 0 }} onClick={() => { setLocation(l.id); setActivity(null); }}>
+        <div className="op-tiles">{locations.map((l) => <button key={l.id} className={'choice' + (location === l.id ? ' on' : '')} style={{ margin: 0 }} onClick={() => { setLocation(l.id); setActivity(null); setOtherMode(false); }}>
           {l.kind === 'orchard' ? '🌳' : l.kind === 'house' ? '🏠' : l.kind === 'depot' ? '🚚' : l.kind === 'workshop' ? '🔧' : '📍'} {l.name}</button>)}</div>
         {noPlaces && <div className="small muted">No work places set up — choose the job directly.</div>}
         {(location || noPlaces) && <>
           <div className="step mt">2 · What job?</div>
-          <div className="op-tiles">{sortedActs.map((a) => <button key={a.id} className={'choice' + (activity === a.id ? ' on' : '')} style={{ margin: 0, opacity: fits(a) ? 1 : 0.6 }} onClick={() => setActivity(a.id)}>{a.name}</button>)}</div>
+          <div className="op-tiles">{sortedActs.map((a) => <button key={a.id} className={'choice' + (activity === a.id && !otherMode ? ' on' : '')} style={{ margin: 0, opacity: fits(a) ? 1 : 0.6 }} onClick={() => { setActivity(a.id); setOtherMode(false); }}>{a.name}</button>)}
+            <button className={'choice' + (otherMode ? ' on' : '')} style={{ margin: 0 }} onClick={() => { setOtherMode(true); setActivity(null); }}>✏️ Other…</button></div>
+          {otherMode && <label className="field mt"><span>Type the job</span>
+            <input type="text" autoFocus value={otherText} maxLength={120} onChange={(ev) => setOtherText(ev.target.value)} placeholder="e.g. Fixing fence at main gate" /></label>}
           {(loc?.kind === 'orchard' || noPlaces) && <label className="field mt"><span>Block (optional)</span><select value={block} onChange={(ev) => setBlock(ev.target.value)}><option value="">Whole orchard / not block-specific</option>{blocks.map((b) => <option key={b.block_code} value={b.block_code}>{b.name}</option>)}</select></label>}
           <div className="step mt">Hours (0 = the rest of the day)</div>
           <Stepper value={hours} onChange={setHours} step={1} max={12} suffix={hours ? 'hours' : 'rest of day'} />
         </>}
       </div>
-      {(location || noPlaces) && activity && <div className="card">
+      {(location || noPlaces) && jobChosen && <div className="card">
         <div className="row between"><div className="step">3 · Who?</div><button className="btn ghost small" onClick={() => setSelected(selected.length ? [] : present.map((e) => e.id))}>{selected.length ? 'None' : 'All present'}</button></div>
         {(present.length ? present : employees).map((e) => (
           <button key={e.id} className={'choice' + (selected.includes(e.id) ? ' on' : '')} onClick={() => setSelected(selected.includes(e.id) ? selected.filter((x) => x !== e.id) : [...selected, e.id])}>
             {selected.includes(e.id) ? '☑' : '☐'} {empName(e)}</button>))}
       </div>}
-      <button className="big-btn start" style={{ minHeight: 90 }} disabled={!activity || (!location && !noPlaces) || !selected.length} onClick={save}>SAVE TASK</button>
-      {allocs.length > 0 && <div className="card"><h3>Today</h3>{allocs.map((a) => <div key={a.id} className="small">{empName(employees.find((e) => e.id === a.employee_id))} — {actName(a.activity_id)}{a.location_id ? ` @ ${locName(a.location_id)}` : ''}{a.block_code ? ` · ${a.block_code}` : ''} · {a.hours ? `${a.hours} h` : 'rest of day'}</div>)}</div>}
+      <button className="big-btn start" style={{ minHeight: 90 }} disabled={!jobChosen || (!location && !noPlaces) || !selected.length} onClick={save}>SAVE TASK</button>
+      {allocs.length > 0 && <div className="card"><h3>Today</h3>{allocs.map((a) => <div key={a.id} className="small">{empName(employees.find((e) => e.id === a.employee_id))} — {actName(a.activity_id, a.notes)}{a.location_id ? ` @ ${locName(a.location_id)}` : ''}{a.block_code ? ` · ${a.block_code}` : ''} · {a.hours ? `${a.hours} h` : 'rest of day'}</div>)}</div>}
     </>
   );
 }

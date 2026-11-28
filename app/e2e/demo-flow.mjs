@@ -65,6 +65,13 @@ await page.click('text=SAVE TASK');
 await page.waitForSelector('text=Irrigation at Macadamia orchard');
 await page.waitForSelector('text=Levy Supervisor — Irrigation @ Macadamia orchard', { timeout: 8000 });
 ok(!(await page.isVisible('text=present, not yet allocated')), 'Levy allocated to irrigation in the macadamia orchard; nobody left unallocated');
+await page.click('button.choice:has-text("Farm yard")');
+await page.click('text=✏️ Other…');
+await page.fill('input[placeholder^="e.g. Fixing fence"]', 'Fixing fence at main gate');
+await page.click('button:has-text("All present")').catch(() => {});
+await page.click('text=SAVE TASK');
+await page.waitForSelector('text=Other – Fixing fence at main gate', { timeout: 8000 });
+ok(true, 'job not in the list: Levy types it in with "Other…"');
 await page.screenshot({ path: `${out}/levy-tasks.png`, fullPage: true });
 await page.click('text=← Home');
 

@@ -216,3 +216,14 @@ select pg_temp.expect_error($$insert into task_allocations(id, farm_id, employee
   values (gen_random_uuid(), (select farm from other), 'e0000000-0000-0000-0000-000000000002', '2026-11-25', 1,
           (select id from work_locations limit 1), 'd0000000-0000-0000-0000-000000000004')$$, 'violates');
 reset role;
+-- "Other" job with typed description
+set role authenticated;
+set request.jwt.claim.sub = 'b0000000-0000-0000-0000-000000000002';
+insert into task_allocations(id, farm_id, employee_id, work_date, activity_id, location_id, notes, captured_by)
+select gen_random_uuid(), '0f360000-0000-4000-8000-00000000f001', 'e0000000-0000-0000-0000-000000000002', '2026-11-24',
+       (select id from activities where code = 'other'), (select id from work_locations where name = 'Farm yard & sheds'),
+       'Fixing fence at main gate', 'b0000000-0000-0000-0000-000000000002';
+do $$ begin assert exists (select 1 from task_allocations where notes = 'Fixing fence at main gate'), 'other job stored with description'; end $$;
+set request.jwt.claim.sub = 'd0000000-0000-0000-0000-000000000004';
+do $$ begin assert exists (select 1 from activities where code = 'other'), 'new farms also get the Other job'; end $$;
+reset role;

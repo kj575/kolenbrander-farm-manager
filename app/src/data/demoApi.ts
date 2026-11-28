@@ -97,8 +97,8 @@ function demoHr(): DemoDb['hr'] {
   const activities: Activity[] = [['irrigation', 'Irrigation'], ['fertiliser', 'Fertiliser application'], ['foliar_spray', 'Foliar spraying'], ['chemical_spray', 'Chemical spraying'],
     ['weed_control', 'Weed control'], ['harvesting', 'Harvesting'], ['orchard_maintenance', 'Orchard maintenance'], ['pump_maintenance', 'Pump maintenance'],
     ['dam_maintenance', 'Dam maintenance'], ['general', 'General farm work'], ['domestic', 'Domestic / garden work'], ['depot_work', 'Depot work'],
-    ['driving', 'Driving / transport'], ['maintenance', 'Maintenance & repairs']].map(([code, name], i) => ({ id: i + 1, code, name, active: true,
-      category: (['domestic'].includes(code) ? 'household' : ['depot_work', 'driving'].includes(code) ? 'business' : ['general', 'maintenance', 'pump_maintenance', 'dam_maintenance'].includes(code) ? 'general' : 'crop') as Activity['category'] }));
+    ['driving', 'Driving / transport'], ['maintenance', 'Maintenance & repairs'], ['other', 'Other (type it in)']].map(([code, name], i) => ({ id: i + 1, code, name, active: true,
+      category: (code === 'other' ? 'other' : ['domestic'].includes(code) ? 'household' : ['depot_work', 'driving'].includes(code) ? 'business' : ['general', 'maintenance', 'pump_maintenance', 'dam_maintenance'].includes(code) ? 'general' : 'crop') as Activity['category'] }));
   // A demo week of attendance (Mon 23 – Thu 26 Nov 2026) for the casual workers
   const attendance: AttendanceSession[] = [];
   for (const e of employees.slice(2)) for (const d of ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26']) {
