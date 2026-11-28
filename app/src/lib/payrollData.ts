@@ -1,9 +1,9 @@
 // Gathers APPROVED records from the database and runs the deterministic
 // payroll engine. Used by the Generate Payroll screen and the AI assistant.
 import type { Api } from '../data/api';
-import type { Employee, EmploymentClass } from '../data/types';
+import type { Activity, Employee, EmploymentClass, TaskAllocation, WorkLocation } from '../data/types';
 import { addDays, dateRange } from './format';
-import { calculatePayroll, isoDow, type AbsenceIn, type AttendanceIn, type ItemIn, type PayFrequency, type PayrollResult, type TermsIn } from './payroll';
+import { calculatePayroll, isoDow, type AllocationIn, type CostCentre, type LabourDefault, type AbsenceIn, type AttendanceIn, type ItemIn, type PayFrequency, type PayrollResult, type TermsIn } from './payroll';
 
 export type EmployeeFilter = 'all' | EmploymentClass;
 
@@ -53,4 +53,15 @@ export function attendanceSummary(inp: PayrollInputs, start: string, end: string
       hours: Math.round((minutes / 60) * 100) / 100, openSessions: s.filter((a) => a.status === 'open').length,
       absences: absences.map((x) => `${x.date} ${x.type.replace(/_/g, ' ')}${x.status !== 'approved' ? ` (${x.status})` : ''}`), unexplainedAbsences: unexplained };
   });
+}
+
+/** Turns stored task allocations into labour-cost inputs (with work place and cost centre) plus each employee's usual job. */
+export function labourInputs(employees: Employee[], allocs: TaskAllocation[], acts: Activity[], locs: WorkLocation[]) {
+  const act = (id?: number | null) => acts.find((a) => a.id === id)?.name ?? '?';
+  const loc = (id?: number | null) => locs.find((l) => l.id === id);
+  const allocations: AllocationIn[] = allocs.map((a) => ({ employee_id: a.employee_id, work_date: a.work_date, activity: act(a.activity_id), block_code: a.block_code, hours: a.hours, void: a.void,
+    location: loc(a.location_id)?.name ?? null, costCentre: (loc(a.location_id)?.cost_centre ?? undefined) as CostCentre | undefined }));
+  const defaults: Record<string, LabourDefault> = {};
+  for (const e of employees) { const l = loc(e.default_location_id); if (l) defaults[e.id] = { location: l.name, costCentre: l.cost_centre, activity: e.default_activity_id ? act(e.default_activity_id) : 'General work' }; }
+  return { allocations, defaults };
 }

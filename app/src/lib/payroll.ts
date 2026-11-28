@@ -365,17 +365,20 @@ export function periodFor(frequency: PayFrequency, reference: string): { start: 
 }
 
 // ---------------------------------------------------------------------
-// Labour cost allocation to activities / blocks (never double counts)
+// Labour cost allocation to work places / activities / blocks (never double counts)
 // ---------------------------------------------------------------------
-export interface AllocationIn { employee_id: string; work_date: string; activity: string; block_code: string | null; hours: number | null; void?: boolean }
-export interface LabourCostRow { activity: string; block_code: string | null; hours: number; cost: number }
+export type CostCentre = 'farm' | 'household' | 'other_business' | 'unknown';
+export interface AllocationIn { employee_id: string; work_date: string; activity: string; block_code: string | null; hours: number | null; void?: boolean; location?: string | null; costCentre?: CostCentre }
+export interface LabourCostRow { location: string; costCentre: CostCentre; activity: string; block_code: string | null; hours: number; cost: number }
+export interface LabourDefault { location: string; costCentre: CostCentre; activity: string }
 
 /** Splits each employee-day's paid cost over its task allocations. Explicit hours first (scaled down if they exceed
- *  the hours worked), an allocation without hours takes the remainder, anything left is "Unallocated". */
-export function allocateLabour(lines: PayrollLine[], allocations: AllocationIn[]): { rows: LabourCostRow[]; warnings: string[] } {
+ *  the hours worked), an allocation without hours takes the remainder. Time without any task goes to the employee's
+ *  usual work place & job when known (marked "usual job — not recorded"), otherwise to "Unallocated". */
+export function allocateLabour(lines: PayrollLine[], allocations: AllocationIn[], defaults: Record<string, LabourDefault> = {}): { rows: LabourCostRow[]; warnings: string[] } {
   const acc = new Map<string, LabourCostRow>(); const warnings: string[] = [];
-  const add = (activity: string, block: string | null, h: number, c: number) => {
-    const k = `${activity}|${block ?? ''}`; const r = acc.get(k) ?? { activity, block_code: block, hours: 0, cost: 0 };
+  const add = (location: string, costCentre: CostCentre, activity: string, block: string | null, h: number, c: number) => {
+    const k = `${location}|${activity}|${block ?? ''}`; const r = acc.get(k) ?? { location, costCentre, activity, block_code: block, hours: 0, cost: 0 };
     r.hours = hrs(r.hours + h); r.cost = money(r.cost + c); acc.set(k, r);
   };
   for (const l of lines) for (const d of l.days) {
@@ -386,12 +389,16 @@ export function allocateLabour(lines: PayrollLine[], allocations: AllocationIn[]
     const explicitTotal = explicit.reduce((t, a) => t + (a.hours ?? 0), 0);
     const scale = explicitTotal > paidHours ? paidHours / explicitTotal : 1;
     if (scale < 1) warnings.push(`${l.name} ${d.date}: ${explicitTotal} h allocated but ${paidHours} h worked — scaled to avoid double counting`);
+    const def = defaults[l.employee_id];
+    const loc = (a: AllocationIn) => a.location ?? def?.location ?? 'Not specified';
+    const cc = (a: AllocationIn): CostCentre => a.costCentre ?? (a.location ? 'unknown' : def?.costCentre ?? 'unknown');
     let used = 0;
-    for (const a of explicit) { const h = (a.hours ?? 0) * scale; used += h; add(a.activity, a.block_code, h, (cost * h) / paidHours); }
+    for (const a of explicit) { const h = (a.hours ?? 0) * scale; used += h; add(loc(a), cc(a), a.activity, a.block_code, h, (cost * h) / paidHours); }
     const remaining = Math.max(0, paidHours - used);
     if (remaining > 0.001) {
-      if (rest.length) for (const a of rest) add(a.activity, a.block_code, remaining / rest.length, (cost * remaining) / paidHours / rest.length);
-      else add('Unallocated', null, remaining, (cost * remaining) / paidHours);
+      if (rest.length) for (const a of rest) add(loc(a), cc(a), a.activity, a.block_code, remaining / rest.length, (cost * remaining) / paidHours / rest.length);
+      else if (def) add(def.location, def.costCentre, `${def.activity} (usual job — not recorded)`, null, remaining, (cost * remaining) / paidHours);
+      else add('Unallocated', 'unknown', 'Unallocated', null, remaining, (cost * remaining) / paidHours);
     }
   }
   return { rows: [...acc.values()].sort((a, b) => b.cost - a.cost), warnings };

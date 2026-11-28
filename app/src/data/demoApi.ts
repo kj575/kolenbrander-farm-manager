@@ -6,7 +6,7 @@
 import type { Api } from './api';
 import { PermanentError } from './api';
 import type {
-  Activity, AttendanceCorrection, AttendanceException, AttendanceSession, Employee, EmployeeConfidential, EmployeeTerms, LeaveAdjustment,
+  Activity, WorkLocation, AttendanceCorrection, AttendanceException, AttendanceSession, Employee, EmployeeConfidential, EmployeeTerms, LeaveAdjustment,
   LeaveRequest, PayrollItem, PayrollLineRow, PayrollRun, Block, DailyReport, FarmConfig, ImportCandidate, ImportMessage, Instruction, InstructionAck, Meter, MeterReading,
   Problem, Profile, Rainfall, Session, Target, AuditEntry, DeviceStatus,
 } from './types';
@@ -21,7 +21,7 @@ interface DemoDb {
   candidates: ImportCandidate[]; messages: ImportMessage[]; photos: Record<string, string>; meterReadings: MeterReading[];
   devices: DeviceStatus[]; currentUser: string | null;
   hr: { employees: Employee[]; confidential: EmployeeConfidential[]; terms: EmployeeTerms[]; attendance: AttendanceSession[]; exceptions: AttendanceException[];
-        corrections: AttendanceCorrection[]; activities: Activity[]; allocations: any[]; leave: LeaveRequest[]; leaveAdj: LeaveAdjustment[]; items: PayrollItem[];
+        corrections: AttendanceCorrection[]; activities: Activity[]; locations?: WorkLocation[]; allocations: any[]; leave: LeaveRequest[]; leaveAdj: LeaveAdjustment[]; items: PayrollItem[];
         runs: PayrollRun[]; lines: PayrollLineRow[] };
 }
 const KEY = 'fm360-demo-db-v2';
@@ -76,6 +76,13 @@ function seed(): DemoDb {
   };
 }
 
+function demoLocations(): WorkLocation[] {
+  return [{ id: 1, name: 'Macadamia orchard', kind: 'orchard', cost_centre: 'farm', active: true, sort_order: 1 },
+    { id: 2, name: 'Farm yard & sheds', kind: 'workshop', cost_centre: 'farm', active: true, sort_order: 2 },
+    { id: 3, name: "Owner's house", kind: 'house', cost_centre: 'household', active: true, sort_order: 3 },
+    { id: 4, name: 'MTS depot', kind: 'depot', cost_centre: 'other_business', active: true, sort_order: 4 }];
+}
+
 function demoHr(): DemoDb['hr'] {
   const names: [string, string, 'permanent' | 'casual', string | null][] = [
     ['Levy', 'Supervisor', 'permanent', LEVY], ['Employee', '02', 'permanent', null], ['Employee', '03', 'casual', null], ['Employee', '04', 'casual', null],
@@ -89,14 +96,18 @@ function demoHr(): DemoDb['hr'] {
     : { employee_id: e.id, effective_from: '2026-03-01', pay_basis: 'hourly', pay_frequency: 'weekly', hourly_rate: 32, daily_rate: null, monthly_salary: null, ordinary_hours_per_week: 45, annual_leave_days: 15, uif_applicable: true, paye_applicable: true });
   const activities: Activity[] = [['irrigation', 'Irrigation'], ['fertiliser', 'Fertiliser application'], ['foliar_spray', 'Foliar spraying'], ['chemical_spray', 'Chemical spraying'],
     ['weed_control', 'Weed control'], ['harvesting', 'Harvesting'], ['orchard_maintenance', 'Orchard maintenance'], ['pump_maintenance', 'Pump maintenance'],
-    ['dam_maintenance', 'Dam maintenance'], ['general', 'General farm work']].map(([code, name], i) => ({ id: i + 1, code, name, active: true }));
+    ['dam_maintenance', 'Dam maintenance'], ['general', 'General farm work'], ['domestic', 'Domestic / garden work'], ['depot_work', 'Depot work'],
+    ['driving', 'Driving / transport'], ['maintenance', 'Maintenance & repairs']].map(([code, name], i) => ({ id: i + 1, code, name, active: true,
+      category: (['domestic'].includes(code) ? 'household' : ['depot_work', 'driving'].includes(code) ? 'business' : ['general', 'maintenance', 'pump_maintenance', 'dam_maintenance'].includes(code) ? 'general' : 'crop') as Activity['category'] }));
   // A demo week of attendance (Mon 23 – Thu 26 Nov 2026) for the casual workers
   const attendance: AttendanceSession[] = [];
   for (const e of employees.slice(2)) for (const d of ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26']) {
     attendance.push({ id: uuid(), employee_id: e.id, work_date: d, clock_in_at: `${d}T06:45:00+02:00`, clock_out_at: `${d}T16:45:00+02:00`, clock_in_photo_path: null,
       clock_out_photo_path: null, unpaid_break_minutes: 60, paid_break_minutes: 0, comments: 'DEMO', status: 'closed', flags: ['missing_photo'] });
   }
-  return { employees, confidential: [], terms, attendance, exceptions: [], corrections: [], activities, allocations: [], leave: [], leaveAdj: [], items: [], runs: [], lines: [] };
+  employees[1].default_location_id = 3; employees[1].default_activity_id = 11;   // Employee 02 works at the owner's house
+  for (const e of employees.slice(2)) { e.default_location_id = 1; e.default_activity_id = 10; }
+  return { employees, confidential: [], terms, attendance, exceptions: [], corrections: [], activities, locations: demoLocations(), allocations: [], leave: [], leaveAdj: [], items: [], runs: [], lines: [] };
 }
 
 export function createDemoApi(): Api {
@@ -367,7 +378,9 @@ export function createDemoApi(): Api {
       db.hr.exceptions.push({ ...x, status: 'pending', recorded_by: db.currentUser }); save(); },
     async decideException(id, ok) { requireAdmin(); db.hr.exceptions.find((x) => x.id === id)!.status = ok ? 'approved' : 'rejected'; save(); },
     async listActivities() { return delay(db.hr.activities); },
-    async saveActivity(a) { requireAdmin(); if (a.id) Object.assign(db.hr.activities.find((x) => x.id === a.id)!, a); else db.hr.activities.push({ id: db.hr.activities.length + 1, code: a.code, name: a.name, active: true }); save(); },
+    async saveActivity(a) { requireAdmin(); if (a.id) Object.assign(db.hr.activities.find((x) => x.id === a.id)!, a); else db.hr.activities.push({ id: db.hr.activities.length + 1, code: a.code, name: a.name, active: true, category: a.category ?? 'crop' }); save(); },
+    async listLocations() { db.hr.locations ??= demoLocations(); return delay(db.hr.locations); },
+    async saveLocation(l) { requireAdmin(); db.hr.locations ??= demoLocations(); if (l.id) Object.assign(db.hr.locations.find((x) => x.id === l.id)!, l); else db.hr.locations.push({ kind: 'other', cost_centre: 'farm', active: true, sort_order: db.hr.locations.length + 1, ...l, id: Math.max(0, ...db.hr.locations.map((x) => x.id)) + 1 } as WorkLocation); save(); },
     async listAllocations(a, b) { return delay(db.hr.allocations.filter((x) => x.work_date >= a && x.work_date <= b)); },
     async addAllocation(a) { if (db.hr.allocations.some((x) => x.id === a.id)) return; db.hr.allocations.push(a); save(); },
     async listLeave() { return delay(db.hr.leave); },

@@ -154,6 +154,7 @@ function EmployeeEditor({ e: initial, isNew, onClose }: { e: Employee; isNew: bo
               {f('normal_hours_per_day', 'Normal working hours per day', 'number')}{f('unpaid_break_minutes', 'Unpaid meal break (minutes)', 'number')}
             </div>
           </div>
+          <UsualWork e={e} canEdit={canEdit} set={set} />
           <div className="field"><span><b>Working days</b></span><div className="row">{DAYS.map((d, i) => <label key={d} className="small"><input type="checkbox" disabled={!canEdit} checked={e.scheduled_days.includes(i + 1)}
             onChange={(ev) => set('scheduled_days', ev.target.checked ? [...e.scheduled_days, i + 1].sort() : e.scheduled_days.filter((x) => x !== i + 1))} /> {d}</label>)}
             <label className="small"><input type="checkbox" disabled={!canEdit} checked={e.ordinarily_works_sunday} onChange={(ev) => set('ordinarily_works_sunday', ev.target.checked)} /> Ordinarily works Sundays (1.5× instead of 2×)</label></div></div>
@@ -165,6 +166,20 @@ function EmployeeEditor({ e: initial, isNew, onClose }: { e: Employee; isNew: bo
       {tab === 'leave' && <LeaveTab employee={e} />}
       {tab === 'history' && <HistoryTab employee={e} canViewPay={canViewPay} tz={config.farm.timezone} />}
     </>
+  );
+}
+
+function UsualWork({ e, canEdit, set }: { e: Employee; canEdit: boolean; set: (k: keyof Employee, v: any) => void }) {
+  const { api } = useApp();
+  const locs = useAsync(() => api.listLocations(), [api]);
+  const acts = useAsync(() => api.listActivities(), [api]);
+  return (
+    <div className="grid two">
+      <label className="field"><span>Usual work place</span><select disabled={!canEdit} value={e.default_location_id ?? ''} onChange={(ev) => set('default_location_id', ev.target.value ? Number(ev.target.value) : null)}>
+        <option value="">— not set —</option>{(locs.data ?? []).filter((l) => l.active).map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
+      <label className="field"><span>Usual job</span><select disabled={!canEdit} value={e.default_activity_id ?? ''} onChange={(ev) => set('default_activity_id', ev.target.value ? Number(ev.target.value) : null)}>
+        <option value="">— not set —</option>{(acts.data ?? []).filter((a) => a.active).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+    </div>
   );
 }
 

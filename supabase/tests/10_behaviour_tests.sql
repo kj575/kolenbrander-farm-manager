@@ -197,3 +197,22 @@ select pg_temp.expect_error($$update payroll_runs set totals = '{"x":1}' where i
 reset role;
 select pg_temp.expect_error($$delete from payroll_runs$$, 'permanent');
 select pg_temp.expect_error($$delete from attendance_sessions$$, 'permanent');
+
+-- WORK LOCATIONS (migration 4)
+set role authenticated;
+set request.jwt.claim.sub = 'b0000000-0000-0000-0000-000000000002';   -- Levy
+do $$ begin assert (select count(*) from work_locations) = 4, 'Levy sees the 4 Kolenbrander work locations'; end $$;
+insert into task_allocations(id, farm_id, employee_id, work_date, activity_id, location_id, hours, captured_by)
+select gen_random_uuid(), '0f360000-0000-4000-8000-00000000f001', 'e0000000-0000-0000-0000-000000000002', '2026-11-25',
+       (select id from activities where code = 'domestic'), (select id from work_locations where name = 'Owner''s house'), 3,
+       'b0000000-0000-0000-0000-000000000002';
+select pg_temp.expect_error($$insert into work_locations(farm_id, name) values ('0f360000-0000-4000-8000-00000000f001', 'Hack')$$, 'row-level security');
+set request.jwt.claim.sub = 'd0000000-0000-0000-0000-000000000004';   -- other farm's owner
+do $$ begin
+  assert (select count(*) from work_locations) = 1 and (select name from work_locations) = 'Main farm', 'new farm got its own default location only';
+end $$;
+-- cannot point an allocation at another farm's location
+select pg_temp.expect_error($$insert into task_allocations(id, farm_id, employee_id, work_date, activity_id, location_id, captured_by)
+  values (gen_random_uuid(), (select farm from other), 'e0000000-0000-0000-0000-000000000002', '2026-11-25', 1,
+          (select id from work_locations limit 1), 'd0000000-0000-0000-0000-000000000004')$$, 'violates');
+reset role;

@@ -217,7 +217,7 @@ export function createSupabaseApi(url: string, anonKey: string): Api {
     async exportAll() {
       const tables = ['varieties', 'orchards', 'blocks', 'irrigation_targets', 'meters', 'rain_gauges', 'app_settings', 'farm_members', 'instructions', 'instruction_acks',
         'irrigation_sessions', 'session_blocks', 'daily_reports', 'rainfall', 'problems', 'audit_log', 'import_batches', 'import_candidates', 'import_messages',
-        'meter_readings', 'employees', 'employee_terms', 'attendance_sessions', 'attendance_exceptions', 'attendance_corrections', 'activities', 'task_allocations',
+        'meter_readings', 'employees', 'employee_terms', 'attendance_sessions', 'attendance_exceptions', 'attendance_corrections', 'activities', 'work_locations', 'task_allocations',
         'leave_requests', 'leave_adjustments', 'payroll_items', 'payroll_runs', 'payroll_lines'];
       const out: Record<string, unknown[]> = { farm: [check(await sb.from('farms').select('*').eq('id', F()).single())] };
       for (const t of tables) { try { out[t] = await all(t); } catch { out[t] = []; } }   // tables the user may not read are skipped
@@ -252,7 +252,12 @@ export function createSupabaseApi(url: string, anonKey: string): Api {
     },
     async decideException(id, ok) { check(await sb.rpc('decide_exception', { p_id: id, p_approve: ok })); },
     async listActivities() { return check(await from('activities').select().order('id')) as any; },
-    async saveActivity(a) { if (a.id) check(await from('activities').update({ name: a.name, active: a.active }).eq('id', a.id)); else check(await from('activities').insert({ code: a.code, name: a.name })); },
+    async saveActivity(a) { if (a.id) check(await from('activities').update({ name: a.name, active: a.active, category: a.category }).eq('id', a.id)); else check(await from('activities').insert({ code: a.code, name: a.name, category: a.category ?? 'crop' })); },
+    async listLocations() { return check(await from('work_locations').select().order('sort_order').order('id')) as any; },
+    async saveLocation(l) {
+      const { id, ...row } = l as any;
+      if (id) check(await from('work_locations').update(row).eq('id', id)); else check(await from('work_locations').insert(row));
+    },
     async listAllocations(a, b) { return num(check(await from('task_allocations').select().gte('work_date', a).lte('work_date', b)) as any[], ['hours']); },
     async addAllocation(a: any) {
       const { error, status } = await sb.from('task_allocations').insert({ ...a, farm_id: a.farm_id ?? F(), captured_by: await uid() });

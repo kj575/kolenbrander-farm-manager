@@ -1,6 +1,6 @@
 import type {
   Activity, AttendanceCorrection, AttendanceException, AttendanceSession, BankDetails, Employee, EmployeeConfidential, EmployeeTerms,
-  LeaveAdjustment, LeaveRequest, Member, Membership, PayrollItem, PayrollLineRow, PayrollRun, PayrollStatus, StatutoryRule, TaskAllocation,
+  LeaveAdjustment, LeaveRequest, Member, WorkLocation, Membership, PayrollItem, PayrollLineRow, PayrollRun, PayrollStatus, StatutoryRule, TaskAllocation,
   Alert, AuditEntry, Block, DailyReport, DeviceStatus, FarmConfig, ImportCandidate, ImportMessage, Instruction,
   InstructionAck, Meter, MeterReading, Problem, Profile, Rainfall, Session, Target,
 } from './types';
@@ -109,6 +109,8 @@ export interface Api {
   addException(x: Omit<AttendanceException, 'status'>): Promise<void>;
   decideException(id: string, approve: boolean): Promise<void>;
   listActivities(): Promise<Activity[]>;
+  listLocations(): Promise<WorkLocation[]>;
+  saveLocation(l: Partial<WorkLocation> & { name: string }): Promise<void>;
   saveActivity(a: Partial<Activity> & { code: string; name: string }): Promise<void>;
   listAllocations(from: string, to: string): Promise<TaskAllocation[]>;
   addAllocation(a: TaskAllocation): Promise<void>;

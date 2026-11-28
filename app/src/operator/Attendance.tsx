@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useApp } from '../App';
-import type { Activity, AttendanceException, AttendanceSession, Employee, ExceptionType, TaskAllocation } from '../data/types';
+import type { Activity, AttendanceException, AttendanceSession, Employee, ExceptionType, TaskAllocation, WorkLocation } from '../data/types';
 import { blocksOn } from '../lib/calc';
 import { fmtDateLong, fmtTime, saDate, uuid, minutesToHM } from '../lib/format';
 import { isoDow } from '../lib/payroll';
@@ -291,7 +291,9 @@ export function TasksScreen() {
   const today = saDate();
   const { employees, att } = useToday();
   const [activities, setActivities] = useState<Activity[]>([]);
+  const [locations, setLocations] = useState<WorkLocation[]>([]);
   const [allocs, setAllocs] = useState<TaskAllocation[]>([]);
+  const [location, setLocation] = useState<number | null>(null);
   const [activity, setActivity] = useState<number | null>(null);
   const [block, setBlock] = useState('');
   const [hours, setHours] = useState<number>(0);
@@ -299,9 +301,13 @@ export function TasksScreen() {
   const [msg, setMsg] = useState<string | null>(null);
   const blocks = blocksOn(config.blocks, today);
   const present = employees.filter((e) => att.some((a) => a.employee_id === e.id && a.status !== 'void'));
+  const loc = locations.find((l) => l.id === location);
+  const allocatedIds = new Set(allocs.filter((a) => !a.void).map((a) => a.employee_id));
+  const notAllocated = present.filter((e) => !allocatedIds.has(e.id));
 
   const load = async () => {
     setActivities(((await cached(`activities-${api.farmId()}`, () => api.listActivities())).value ?? []).filter((a) => a.active));
+    setLocations(((await cached(`locations-${api.farmId()}`, () => api.listLocations())).value ?? []).filter((l) => l.active));
     const remote = (await cached(`alloc-${api.farmId()}-${today}`, () => api.listAllocations(today, today))).value ?? [];
     const local = ((await cacheGet<TaskAllocation[]>(LOCAL_ALLOC)) ?? []).filter((a) => a.work_date === today && !remote.some((r) => r.id === a.id));
     setAllocs([...remote, ...local]);
@@ -309,37 +315,62 @@ export function TasksScreen() {
   useEffect(() => { load(); }, [api]);
   useEffect(() => { if (!selected.length && present.length) setSelected(present.map((e) => e.id)); }, [present.length]);
 
-  const save = async () => {
-    if (!activity || !selected.length) return;
-    const rows: TaskAllocation[] = selected.map((employee_id) => ({ id: uuid(), employee_id, work_date: today, activity_id: activity, block_code: block || null, hours: hours > 0 ? hours : null, notes: null }));
+  const store = async (rows: TaskAllocation[], text: string) => {
     for (const r of rows) await enqueue({ kind: 'allocation', payload: r });
     await cacheSet(LOCAL_ALLOC, [...((await cacheGet<TaskAllocation[]>(LOCAL_ALLOC)) ?? []).filter((a) => a.work_date >= today), ...rows]);
-    setMsg(`✓ ${rows.length} employee(s) allocated to ${activities.find((a) => a.id === activity)?.name}`);
-    load();
+    await load(); setMsg(text);
+  };
+  const saveUsual = async () => {
+    const ready = notAllocated.filter((e) => e.default_location_id && e.default_activity_id);
+    if (!ready.length) { setMsg('No usual place/job set for the employees still to allocate. Choose below, or ask management to set it under Employees.'); return; }
+    await store(ready.map((e) => ({ id: uuid(), employee_id: e.id, work_date: today, activity_id: e.default_activity_id!, location_id: e.default_location_id!, block_code: null, hours: null, notes: 'usual job' })),
+      `✓ ${ready.length} employee(s) allocated to their usual place and job`);
+  };
+  const save = async () => {
+    if (!activity || !location || !selected.length) return;
+    await store(selected.map((employee_id) => ({ id: uuid(), employee_id, work_date: today, activity_id: activity, location_id: location, block_code: loc?.kind === 'orchard' ? block || null : null, hours: hours > 0 ? hours : null, notes: null })),
+      `✓ ${selected.length} employee(s): ${activities.find((a) => a.id === activity)?.name} at ${loc?.name}`);
   };
   const actName = (id: number) => activities.find((a) => a.id === id)?.name ?? '?';
+  const locName = (id?: number | null) => locations.find((l) => l.id === id)?.name ?? '';
+  // jobs that fit the chosen place first (household jobs at the house, business jobs at the depot, crop jobs in the orchard)
+  const fits = (a: Activity) => !loc ? true : loc.kind === 'house' ? a.category === 'household' || a.category === 'general'
+    : loc.kind === 'depot' ? a.category === 'business' || a.category === 'general' : a.category !== 'household' && a.category !== 'business';
+  const sortedActs = [...activities].sort((a, b) => Number(fits(b)) - Number(fits(a)));
 
   return (
     <>
       <Link to="/levy">← Home</Link>
       <h1 className="mt">Daily tasks</h1>
-      <div className="muted mb">{fmtDateLong(today)} — who worked on what (used for labour cost per activity and block)</div>
+      <div className="muted mb">{fmtDateLong(today)} — where everyone works and on what</div>
       {msg && <div className="ok">{msg}</div>}
+      {notAllocated.length > 0 && (
+        <div className="card">
+          <div className="step">{notAllocated.length} present, not yet allocated</div>
+          <div className="small muted mb">{notAllocated.map((e) => `${empName(e)}${e.default_location_id ? ` (usually ${locName(e.default_location_id)})` : ''}`).join(' · ')}</div>
+          <button className="big-btn blue" style={{ minHeight: 80, fontSize: '1.15rem' }} onClick={saveUsual}>✓ USUAL PLACE & JOB FOR EVERYONE<small>then change only those who work elsewhere today</small></button>
+        </div>
+      )}
       <div className="card">
-        <div className="step">Activity</div>
-        <div className="op-tiles">{activities.map((a) => <button key={a.id} className={'choice' + (activity === a.id ? ' on' : '')} style={{ margin: 0 }} onClick={() => setActivity(a.id)}>{a.name}</button>)}</div>
-        <label className="field mt"><span>Block (optional)</span><select value={block} onChange={(ev) => setBlock(ev.target.value)}><option value="">Whole farm / not block-specific</option>{blocks.map((b) => <option key={b.block_code} value={b.block_code}>{b.name}</option>)}</select></label>
-        <div className="step">Hours (0 = the rest of the day)</div>
-        <Stepper value={hours} onChange={setHours} step={1} max={12} suffix={hours ? 'hours' : 'rest of day'} />
+        <div className="step">1 · Where?</div>
+        <div className="op-tiles">{locations.map((l) => <button key={l.id} className={'choice' + (location === l.id ? ' on' : '')} style={{ margin: 0 }} onClick={() => { setLocation(l.id); setActivity(null); }}>
+          {l.kind === 'orchard' ? '🌳' : l.kind === 'house' ? '🏠' : l.kind === 'depot' ? '🚚' : l.kind === 'workshop' ? '🔧' : '📍'} {l.name}</button>)}</div>
+        {location && <>
+          <div className="step mt">2 · What job?</div>
+          <div className="op-tiles">{sortedActs.map((a) => <button key={a.id} className={'choice' + (activity === a.id ? ' on' : '')} style={{ margin: 0, opacity: fits(a) ? 1 : 0.6 }} onClick={() => setActivity(a.id)}>{a.name}</button>)}</div>
+          {loc?.kind === 'orchard' && <label className="field mt"><span>Block (optional)</span><select value={block} onChange={(ev) => setBlock(ev.target.value)}><option value="">Whole orchard / not block-specific</option>{blocks.map((b) => <option key={b.block_code} value={b.block_code}>{b.name}</option>)}</select></label>}
+          <div className="step mt">Hours (0 = the rest of the day)</div>
+          <Stepper value={hours} onChange={setHours} step={1} max={12} suffix={hours ? 'hours' : 'rest of day'} />
+        </>}
       </div>
-      <div className="card">
-        <div className="row between"><div className="step">Employees</div><button className="btn ghost small" onClick={() => setSelected(selected.length ? [] : present.map((e) => e.id))}>{selected.length ? 'None' : 'All present'}</button></div>
+      {location && activity && <div className="card">
+        <div className="row between"><div className="step">3 · Who?</div><button className="btn ghost small" onClick={() => setSelected(selected.length ? [] : present.map((e) => e.id))}>{selected.length ? 'None' : 'All present'}</button></div>
         {(present.length ? present : employees).map((e) => (
           <button key={e.id} className={'choice' + (selected.includes(e.id) ? ' on' : '')} onClick={() => setSelected(selected.includes(e.id) ? selected.filter((x) => x !== e.id) : [...selected, e.id])}>
             {selected.includes(e.id) ? '☑' : '☐'} {empName(e)}</button>))}
-      </div>
-      <button className="big-btn start" style={{ minHeight: 90 }} disabled={!activity || !selected.length} onClick={save}>SAVE TASK</button>
-      {allocs.length > 0 && <div className="card"><h3>Today</h3>{allocs.map((a) => <div key={a.id} className="small">{empName(employees.find((e) => e.id === a.employee_id))} — {actName(a.activity_id)}{a.block_code ? ` · ${a.block_code}` : ''} · {a.hours ? `${a.hours} h` : 'rest of day'}</div>)}</div>}
+      </div>}
+      <button className="big-btn start" style={{ minHeight: 90 }} disabled={!activity || !location || !selected.length} onClick={save}>SAVE TASK</button>
+      {allocs.length > 0 && <div className="card"><h3>Today</h3>{allocs.map((a) => <div key={a.id} className="small">{empName(employees.find((e) => e.id === a.employee_id))} — {actName(a.activity_id)}{a.location_id ? ` @ ${locName(a.location_id)}` : ''}{a.block_code ? ` · ${a.block_code}` : ''} · {a.hours ? `${a.hours} h` : 'rest of day'}</div>)}</div>}
     </>
   );
 }

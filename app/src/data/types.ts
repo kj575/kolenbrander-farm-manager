@@ -127,6 +127,7 @@ export interface Employee {
   job_title?: string | null; classification: EmploymentClass; status: 'active' | 'suspended' | 'terminated'; start_date: string; end_date?: string | null;
   contact_phone?: string | null; emergency_contact_name?: string | null; emergency_contact_phone?: string | null; scheduled_days: number[];
   ordinarily_works_sunday: boolean; normal_hours_per_day: number; unpaid_break_minutes: number; user_id?: string | null;
+  default_location_id?: number | null; default_activity_id?: number | null;
 }
 export interface EmployeeConfidential {
   employee_id: string; id_number?: string | null; passport_number?: string | null; date_of_birth?: string | null; tax_number?: string | null; uif_number?: string | null;
@@ -146,8 +147,10 @@ export interface AttendanceSession {
 export type ExceptionType = 'absent' | 'sick_leave' | 'annual_leave' | 'family_responsibility' | 'unpaid_leave' | 'late_arrival' | 'early_departure' | 'public_holiday' | 'day_off' | 'no_work_available' | 'other_approved';
 export interface AttendanceException { id: string; employee_id: string; work_date: string; type: ExceptionType; minutes: number | null; note: string | null; document_path: string | null; status: 'pending' | 'approved' | 'rejected'; recorded_by?: string | null }
 export interface AttendanceCorrection { id: string; session_id: string | null; employee_id: string; requested_changes: Record<string, unknown>; reason: string; requested_by?: string | null; requested_at: string; status: 'pending' | 'approved' | 'rejected'; decision_note?: string | null }
-export interface Activity { id: number; code: string; name: string; active: boolean }
-export interface TaskAllocation { id: string; employee_id: string; work_date: string; activity_id: number; block_code: string | null; hours: number | null; notes: string | null; void?: boolean }
+export interface Activity { id: number; code: string; name: string; active: boolean; category?: 'crop' | 'general' | 'household' | 'business' | 'other' }
+export type CostCentre = 'farm' | 'household' | 'other_business';
+export interface WorkLocation { id: number; name: string; kind: 'orchard' | 'house' | 'depot' | 'workshop' | 'office' | 'other'; cost_centre: CostCentre; active: boolean; sort_order: number }
+export interface TaskAllocation { id: string; employee_id: string; work_date: string; activity_id: number; location_id?: number | null; block_code: string | null; hours: number | null; notes: string | null; void?: boolean }
 export interface LeaveRequest { id: string; employee_id: string; leave_type: 'annual' | 'sick' | 'family_responsibility' | 'unpaid' | 'maternity' | 'parental' | 'other'; start_date: string; end_date: string; days: number; reason: string | null; document_path: string | null; status: 'pending' | 'approved' | 'rejected' }
 export interface LeaveAdjustment { id?: string; employee_id: string; leave_type: string; days: number; as_of: string; reason: string }
 export interface PayrollItem { id: string; employee_id: string; kind: 'bonus' | 'allowance' | 'reimbursement' | 'deduction' | 'advance' | 'advance_recovery' | 'adjustment'; description: string; amount: number; taxable: boolean; item_date: string; recurring: boolean; recurring_until?: string | null; consent_reference?: string | null; applied_run_id?: string | null }

@@ -41,6 +41,7 @@ export function SettingsPage() {
         {!ro && <button className="btn" onClick={() => run(() => api.saveFarm(farm), 'Farm saved')}>Save farm</button>}
       </div>
       <PayrollPrivacyCard ro={ro} onSaved={(m) => run(async () => {}, m)} />
+      <LocationsCard ro={ro} />
       <ActivitiesCard ro={ro} />
       <StatutoryCard />
       <RegisterFarmCard />
@@ -249,14 +250,40 @@ function PayrollPrivacyCard({ ro, onSaved }: { ro: boolean; onSaved: (m: string)
   );
 }
 
+const CC_LABEL: Record<string, string> = { farm: 'Farm (production cost)', household: 'Household (private)', other_business: 'Other business' };
+function LocationsCard({ ro }: { ro: boolean }) {
+  const { api } = useApp();
+  const locs = useAsync(() => api.listLocations(), [api]);
+  const [n, setN] = useState({ name: '', kind: 'other', cost_centre: 'farm' });
+  const [err, setErr] = useState<string | null>(null);
+  const save = async (l: any) => { setErr(null); try { await api.saveLocation(l); locs.reload(); } catch (e: any) { setErr(e.message); } };
+  return (
+    <div className="card"><h3>Work places</h3>
+      <p className="small muted">Where employees work. The cost type keeps labour at your house or another business out of the farm's production cost.</p>
+      <table className="data"><thead><tr><th>Place</th><th>Type</th><th>Cost</th><th></th></tr></thead>
+        <tbody>{(locs.data ?? []).map((l) => <tr key={l.id} style={{ opacity: l.active ? 1 : 0.5 }}><td>{l.name}</td><td>{l.kind}</td>
+          <td>{ro ? CC_LABEL[l.cost_centre] : <select value={l.cost_centre} onChange={(e) => save({ id: l.id, name: l.name, cost_centre: e.target.value })} style={{ width: 200 }}>{Object.entries(CC_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>}</td>
+          <td>{!ro && <button className="btn ghost small" onClick={() => save({ id: l.id, name: l.name, active: !l.active })}>{l.active ? 'Hide' : 'Show'}</button>}</td></tr>)}</tbody></table>
+      {!ro && <div className="row mt"><input placeholder="New place, e.g. MTS depot" value={n.name} onChange={(e) => setN({ ...n, name: e.target.value })} style={{ width: 200 }} />
+        <select value={n.kind} onChange={(e) => setN({ ...n, kind: e.target.value })} style={{ width: 130 }}>{['orchard', 'house', 'depot', 'workshop', 'office', 'other'].map((k) => <option key={k} value={k}>{k}</option>)}</select>
+        <select value={n.cost_centre} onChange={(e) => setN({ ...n, cost_centre: e.target.value })} style={{ width: 200 }}>{Object.entries(CC_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+        <button className="btn small" onClick={async () => { if (!n.name.trim()) return; await save({ ...n, sort_order: (locs.data?.length ?? 0) + 1 }); setN({ name: '', kind: 'other', cost_centre: 'farm' }); }}>Add</button></div>}
+      {err && <div className="error">{err}</div>}
+    </div>
+  );
+}
+
 function ActivitiesCard({ ro }: { ro: boolean }) {
   const { api } = useApp();
   const acts = useAsync(() => api.listActivities(), [api]);
   const [name, setName] = useState('');
+  const [cat, setCat] = useState<'crop' | 'general' | 'household' | 'business' | 'other'>('crop');
   return (
-    <div className="card"><h3>Farm activities (for task allocation & labour cost)</h3>
+    <div className="card"><h3>Jobs (for daily tasks & labour cost)</h3>
       <div className="row">{(acts.data ?? []).map((a) => <span key={a.id} className={'badge ' + (a.active ? 'green' : '')} style={{ cursor: ro ? 'default' : 'pointer' }} onClick={async () => { if (ro) return; await api.saveActivity({ ...a, active: !a.active }); acts.reload(); }}>{a.name}{a.active ? '' : ' (off)'}</span>)}</div>
-      {!ro && <div className="row mt"><input placeholder="New activity, e.g. Pruning" value={name} onChange={(e) => setName(e.target.value)} style={{ width: 240 }} /><button className="btn small" onClick={async () => { if (!name.trim()) return; await api.saveActivity({ code: name.toLowerCase().replace(/[^a-z0-9]+/g, '_'), name }); setName(''); acts.reload(); }}>Add</button></div>}
+      {!ro && <div className="row mt"><input placeholder="New job, e.g. Pruning" value={name} onChange={(e) => setName(e.target.value)} style={{ width: 220 }} />
+        <select value={cat} onChange={(e) => setCat(e.target.value as any)} style={{ width: 160 }}><option value="crop">Crop / orchard work</option><option value="general">General</option><option value="household">Household</option><option value="business">Other business</option><option value="other">Other</option></select>
+        <button className="btn small" onClick={async () => { if (!name.trim()) return; await api.saveActivity({ code: name.toLowerCase().replace(/[^a-z0-9]+/g, '_'), name, category: cat }); setName(''); acts.reload(); }}>Add</button></div>}
     </div>
   );
 }

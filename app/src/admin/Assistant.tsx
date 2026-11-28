@@ -10,7 +10,7 @@ import { useApp } from '../App';
 import type { Api } from '../data/api';
 import { addDays, fmtDate, saDate } from '../lib/format';
 import { ENGINE_VERSION, allocateLabour, isoDow, periodFor, type PayFrequency } from '../lib/payroll';
-import { attendanceSummary, loadPayrollInputs, runPayroll, type EmployeeFilter } from '../lib/payrollData';
+import { attendanceSummary, labourInputs, loadPayrollInputs, runPayroll, type EmployeeFilter } from '../lib/payrollData';
 import { payslipsPdf } from '../reports/payslip';
 
 type Msg = { role: 'user' | 'assistant'; content: any };
@@ -57,10 +57,11 @@ async function runTool(name: string, input: any, ctx: { api: Api; tz: string; fa
     case 'labour_cost': case 'compare_labour_cost': {
       needPay();
       const calc = async (from: string, to: string) => {
-        const [inp, allocs, acts] = await Promise.all([loadPayrollInputs(api, from, to, false), api.listAllocations(from, to), api.listActivities()]);
+        const [inp, allocs, acts, locs] = await Promise.all([loadPayrollInputs(api, from, to, false), api.listAllocations(from, to), api.listActivities(), api.listLocations()]);
         const res = runPayroll(inp, { start: from, end: to, frequency: 'monthly', filter: 'all', timezone: tz, sdlLiable: 'no', employeeIds: inp.employees.map((e) => e.id) });
-        const r = allocateLabour(res.lines, allocs.map((a) => ({ employee_id: a.employee_id, work_date: a.work_date, activity: acts.find((x) => x.id === a.activity_id)?.name ?? '?', block_code: a.block_code, hours: a.hours })));
-        const rows = input.activity ? r.rows.filter((x) => x.activity.toLowerCase().includes(String(input.activity).toLowerCase())) : r.rows;
+        const li = labourInputs(inp.employees, allocs, acts, locs);
+        const r = allocateLabour(res.lines, li.allocations, li.defaults);
+        const rows = r.rows.filter((x) => (!input.activity || x.activity.toLowerCase().includes(String(input.activity).toLowerCase())) && (!input.location || x.location.toLowerCase().includes(String(input.location).toLowerCase())));
         return { from, to, total_cost: Math.round(rows.reduce((t, x) => t + x.cost, 0) * 100) / 100, total_hours: Math.round(rows.reduce((t, x) => t + x.hours, 0) * 100) / 100, rows };
       };
       if (name === 'labour_cost') { const { from, to } = range(input); return calc(from, to); }

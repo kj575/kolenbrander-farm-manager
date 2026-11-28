@@ -6,7 +6,7 @@ import { useApp } from '../App';
 import type { PayrollLineRow, PayrollRun, PayrollStatus } from '../data/types';
 import { addDays, fmtDate, fmtDateTime, fmtNum, saDate } from '../lib/format';
 import { ENGINE_VERSION, allocateLabour, periodFor, type PayFrequency, type PayrollLine, type PayrollResult } from '../lib/payroll';
-import { loadPayrollInputs, runPayroll, type EmployeeFilter } from '../lib/payrollData';
+import { labourInputs, loadPayrollInputs, runPayroll, type EmployeeFilter } from '../lib/payrollData';
 import { exportCsv, exportExcel, exportPdf } from '../reports/export';
 import { bankSchedule, payslipsPdf } from '../reports/payslip';
 import { Kpi, Modal, useAsync } from '../components/common';
@@ -189,23 +189,30 @@ export function LabourCostPage() {
   const [to, setTo] = useState(saDate());
   const d = useAsync(async () => {
     if (!canViewPay) return null;
-    const [inp, allocs, acts] = await Promise.all([loadPayrollInputs(api, from, to, false), api.listAllocations(from, to), api.listActivities()]);
+    const [inp, allocs, acts, locs] = await Promise.all([loadPayrollInputs(api, from, to, false), api.listAllocations(from, to), api.listActivities(), api.listLocations()]);
     const res = runPayroll(inp, { start: from, end: to, frequency: 'monthly', filter: 'all', timezone: config.farm.timezone, sdlLiable: 'no', employeeIds: inp.employees.map((e) => e.id) });
-    const name = (id: number) => acts.find((a) => a.id === id)?.name ?? '?';
-    return allocateLabour(res.lines, allocs.map((a) => ({ employee_id: a.employee_id, work_date: a.work_date, activity: name(a.activity_id), block_code: a.block_code, hours: a.hours, void: a.void })));
+    const li = labourInputs(inp.employees, allocs, acts, locs);
+    return allocateLabour(res.lines, li.allocations, li.defaults);
   }, [api, from, to, canViewPay]);
   if (!canViewPay) return <div className="card">Labour cost needs pay access.</div>;
   const rows = d.data?.rows ?? [];
+  const CC: Record<string, string> = { farm: 'Farm production', household: 'Household (private)', other_business: 'Other business', unknown: 'Not specified' };
+  const byCentre = new Map<string, { hours: number; cost: number }>();
+  const byPlace = new Map<string, { hours: number; cost: number }>();
+  for (const r of rows) {
+    const c = byCentre.get(r.costCentre) ?? { hours: 0, cost: 0 }; c.hours += r.hours; c.cost += r.cost; byCentre.set(r.costCentre, c);
+    const p = byPlace.get(r.location) ?? { hours: 0, cost: 0 }; p.hours += r.hours; p.cost += r.cost; byPlace.set(r.location, p);
+  }
   const byActivity = new Map<string, { hours: number; cost: number }>();
   const byVariety = new Map<string, { hours: number; cost: number }>();
-  for (const r of rows) {
+  for (const r of rows.filter((x) => x.costCentre === 'farm' || x.costCentre === 'unknown')) {
     const a = byActivity.get(r.activity) ?? { hours: 0, cost: 0 }; a.hours += r.hours; a.cost += r.cost; byActivity.set(r.activity, a);
     const blk = config.blocks.find((b) => b.block_code === r.block_code && !b.effective_to);
     const v = config.varieties.find((x) => x.id === blk?.variety_id)?.name ?? (r.block_code ? 'Unknown cultivar' : 'Not block-specific');
     const c = byVariety.get(v) ?? { hours: 0, cost: 0 }; c.hours += r.hours; c.cost += r.cost; byVariety.set(v, c);
   }
   const total = rows.reduce((t, r) => t + r.cost, 0);
-  const table = { title: 'Labour cost by activity and block', subtitle: `${fmtDate(from)} – ${fmtDate(to)}`, columns: ['Activity', 'Block', 'Hours', 'Cost (R)'], rows: rows.map((r) => [r.activity, r.block_code ?? '', r.hours, r.cost]) };
+  const table = { title: 'Labour cost by work place, job and block', subtitle: `${fmtDate(from)} – ${fmtDate(to)}`, columns: ['Work place', 'Cost type', 'Job', 'Block', 'Hours', 'Cost (R)'], rows: rows.map((r) => [r.location, CC[r.costCentre], r.activity, r.block_code ?? '', r.hours, r.cost]) };
   return (
     <>
       <h1>Labour cost</h1>
@@ -214,11 +221,16 @@ export function LabourCostPage() {
         <button className="btn secondary small" onClick={() => exportPdf(table, `labour-cost-${from}-${to}.pdf`)}>PDF</button></div>
       <p className="small muted">Paid working time is split over the tasks the supervisor allocated each day. Hours are never counted twice; time without a task shows as "Unallocated". Costs are gross wages before employer contributions.</p>
       <div className="grid two">
-        <div className="card"><h3>By activity</h3><table className="data"><tbody>{[...byActivity.entries()].sort((a, b) => b[1].cost - a[1].cost).map(([k, v]) => <tr key={k}><td>{k}</td><td className="num">{fmtNum(v.hours, 1)} h</td><td className="num">{R(v.cost)}</td><td className="num">{total ? fmtNum((v.cost / total) * 100, 1) : 0}%</td></tr>)}</tbody></table></div>
-        <div className="card"><h3>By cultivar</h3><table className="data"><tbody>{[...byVariety.entries()].map(([k, v]) => <tr key={k}><td>{k}</td><td className="num">{fmtNum(v.hours, 1)} h</td><td className="num">{R(v.cost)}</td></tr>)}</tbody></table></div>
+        <div className="card"><h3>By cost type</h3><table className="data"><tbody>{[...byCentre.entries()].map(([k, v]) => <tr key={k}><td>{CC[k]}</td><td className="num">{fmtNum(v.hours, 1)} h</td><td className="num">{R(v.cost)}</td><td className="num">{total ? fmtNum((v.cost / total) * 100, 1) : 0}%</td></tr>)}</tbody></table>
+          <p className="small muted">Only "Farm production" counts towards the cost of producing the crop.</p></div>
+        <div className="card"><h3>By work place</h3><table className="data"><tbody>{[...byPlace.entries()].sort((a, b) => b[1].cost - a[1].cost).map(([k, v]) => <tr key={k}><td>{k}</td><td className="num">{fmtNum(v.hours, 1)} h</td><td className="num">{R(v.cost)}</td></tr>)}</tbody></table></div>
       </div>
-      <div className="card"><h3>By activity and block</h3><table className="data"><thead><tr><th>Activity</th><th>Block</th><th className="num">Hours</th><th className="num">Cost</th></tr></thead>
-        <tbody>{rows.map((r) => <tr key={r.activity + r.block_code}><td>{r.activity}</td><td>{r.block_code ?? '—'}</td><td className="num">{fmtNum(r.hours, 1)}</td><td className="num">{R(r.cost)}</td></tr>)}</tbody></table>
+      <div className="grid two">
+        <div className="card"><h3>Farm production — by job</h3><table className="data"><tbody>{[...byActivity.entries()].sort((a, b) => b[1].cost - a[1].cost).map(([k, v]) => <tr key={k}><td>{k}</td><td className="num">{fmtNum(v.hours, 1)} h</td><td className="num">{R(v.cost)}</td><td className="num">{total ? fmtNum((v.cost / total) * 100, 1) : 0}%</td></tr>)}</tbody></table></div>
+        <div className="card"><h3>Farm production — by cultivar</h3><table className="data"><tbody>{[...byVariety.entries()].map(([k, v]) => <tr key={k}><td>{k}</td><td className="num">{fmtNum(v.hours, 1)} h</td><td className="num">{R(v.cost)}</td></tr>)}</tbody></table></div>
+      </div>
+      <div className="card"><h3>All work — by place, job and block</h3><div className="table-wrap"><table className="data"><thead><tr><th>Work place</th><th>Cost type</th><th>Job</th><th>Block</th><th className="num">Hours</th><th className="num">Cost</th></tr></thead>
+        <tbody>{rows.map((r) => <tr key={r.location + r.activity + r.block_code}><td>{r.location}</td><td>{CC[r.costCentre]}</td><td>{r.activity}</td><td>{r.block_code ?? '—'}</td><td className="num">{fmtNum(r.hours, 1)}</td><td className="num">{R(r.cost)}</td></tr>)}</tbody></table></div>
         {d.data?.warnings.map((w) => <div key={w} className="small warn">{w}</div>)}</div>
     </>
   );

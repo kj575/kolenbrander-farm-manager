@@ -9,6 +9,9 @@ const ok = (c, m) => { if (!c) { throw new Error('FAILED: ' + m); } console.log(
 
 const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
 const ctx = await browser.newContext({ ...devices['iPhone 13'], serviceWorkers: 'allow', permissions: ['camera'] });
+// Run as if it were Friday 27 Nov 2026, 07:00 in South Africa (a scheduled working day), whatever today is.
+const FRIDAY = new Date('2026-11-27T05:00:00Z');
+await ctx.clock.setFixedTime(FRIDAY);
 const page = await ctx.newPage();
 page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
 page.on('dialog', (d) => d.accept());
@@ -52,10 +55,17 @@ await page.screenshot({ path: `${out}/levy-attendance.png`, fullPage: true });
 // daily tasks
 await page.click('text=← Home');
 await page.click('text=Daily tasks');
+await page.click('text=USUAL PLACE & JOB FOR EVERYONE');
+await page.waitForSelector("text=allocated to their usual place and job");
+await page.waitForSelector("text=Domestic / garden work @ Owner's house", { timeout: 8000 }); ok(true, "Employee 02 allocated to their usual job at the owner's house");
+await page.click('button.choice:has-text("Macadamia orchard")');
 await page.click('button.choice:has-text("Irrigation")');
+await page.click('button:has-text("None")'); await page.click('button.choice:has-text("Levy Supervisor")');
 await page.click('text=SAVE TASK');
-await page.waitForSelector('text=allocated to Irrigation');
-ok(true, 'present employees allocated to a task');
+await page.waitForSelector('text=Irrigation at Macadamia orchard');
+await page.waitForSelector('text=Levy Supervisor — Irrigation @ Macadamia orchard', { timeout: 8000 });
+ok(!(await page.isVisible('text=present, not yet allocated')), 'Levy allocated to irrigation in the macadamia orchard; nobody left unallocated');
+await page.screenshot({ path: `${out}/levy-tasks.png`, fullPage: true });
 await page.click('text=← Home');
 
 await page.click('text=START IRRIGATION');
@@ -116,6 +126,7 @@ ok(await page.isVisible('text=12 / 12'), 'dashboard 19 Nov: 12/12 blocks');
 await page.screenshot({ path: `${out}/admin-dashboard-phone.png`, fullPage: true });
 
 const desk = await browser.newContext({ viewport: { width: 1366, height: 900 } });
+await desk.clock.setFixedTime(FRIDAY);
 const d = await desk.newPage();
 d.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
 await d.goto(BASE);
@@ -185,6 +196,7 @@ await page.waitForSelector('text=Awaiting management approval');
 await page.click('button:has-text("Approve") >> nth=0');
 await page.waitForSelector('text=Awaiting management approval', { state: 'detached', timeout: 8000 });
 ok(true, 'management approves the sick-leave record captured by Levy');
-await d.goto(BASE + '/admin/labour'); await d.waitForSelector('text=By activity'); ok(true, 'labour cost page renders');
+await d.goto(BASE + '/admin/labour'); await d.waitForSelector('text=By cost type'); ok(await d.isVisible('text=Farm production — by job'), 'labour cost split by cost type and work place');
+await d.goto(BASE + '/admin/settings'); await d.waitForSelector('text=Work places'); ok(await d.isVisible("td:has-text('MTS depot')"), 'work places listed in farm settings');
 await browser.close();
 console.log('ALL E2E CHECKS PASSED');

@@ -109,3 +109,19 @@ begin
                ('2026-10-14', 17729, 17840, 40), ('2026-10-22', 19034, 19198, 60), ('2026-11-06', 19926, 20056, 45), ('2026-11-19', 20730, 20819, 30),
                (null, 19809, 19926, 40)) x(d, o2, c, m);
 end $$;
+
+-- Work locations & non-orchard jobs for Farm Kolenbrander (also added by migration 4 on existing databases)
+do $$
+declare f uuid := '0f360000-0000-4000-8000-00000000f001';
+begin
+  if not exists (select 1 from farms where id = f) then return; end if;
+  insert into work_locations(farm_id, name, kind, cost_centre, sort_order) values
+    (f, 'Macadamia orchard', 'orchard', 'farm', 1), (f, 'Farm yard & sheds', 'workshop', 'farm', 2),
+    (f, 'Owner''s house', 'house', 'household', 3), (f, 'MTS depot', 'depot', 'other_business', 4)
+  on conflict do nothing;
+  insert into activities(farm_id, code, name, category) values
+    (f, 'domestic', 'Domestic / garden work', 'household'), (f, 'depot_work', 'Depot work', 'business'),
+    (f, 'driving', 'Driving / transport', 'business'), (f, 'maintenance', 'Maintenance & repairs', 'general')
+  on conflict do nothing;
+  update activities set category = 'general' where farm_id = f and code in ('general', 'pump_maintenance', 'dam_maintenance');
+end $$;

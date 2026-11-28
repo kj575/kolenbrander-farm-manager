@@ -177,6 +177,19 @@ describe('labour cost allocation', () => {
     expect(r.rows.find((x) => x.activity === 'Irrigation')).toMatchObject({ hours: 3, cost: 96 });
     expect(r.rows.find((x) => x.activity === 'Weed control')).toMatchObject({ hours: 6, cost: 192 });
   });
+  it('keeps household and other-business work out of farm production cost', () => {
+    const r = allocateLabour([l], [
+      { employee_id: 'e1', work_date: '2026-11-23', activity: 'Domestic / garden work', block_code: null, hours: 4, location: "Owner's house", costCentre: 'household' },
+      { employee_id: 'e1', work_date: '2026-11-23', activity: 'Weed control', block_code: 'B03', hours: null, location: 'Macadamia orchard', costCentre: 'farm' }]);
+    const by = (c: string) => r.rows.filter((x) => x.costCentre === c).reduce((t, x) => t + x.cost, 0);
+    expect(by('household')).toBe(128);
+    expect(by('farm')).toBe(160);
+  });
+  it('time without a recorded task goes to the employee\'s usual place and job', () => {
+    const r = allocateLabour([l], [], { e1: { location: 'MTS depot', costCentre: 'other_business', activity: 'Depot work' } });
+    expect(r.rows[0]).toMatchObject({ location: 'MTS depot', costCentre: 'other_business', hours: 9, cost: 288 });
+    expect(r.rows[0].activity).toMatch(/usual job/);
+  });
   it('scales over-allocated hours down to the hours actually worked', () => {
     const r = allocateLabour([l], [
       { employee_id: 'e1', work_date: '2026-11-23', activity: 'Harvesting', block_code: null, hours: 9 },
