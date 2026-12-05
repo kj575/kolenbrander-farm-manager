@@ -222,3 +222,17 @@ describe('meal break (BCEA s14)', () => {
     expect(netMinutes(600, 60)).toBe(540);      // 10 hours less 1 hour break
   });
 });
+
+import { skippedEmployees, usualFrequency } from './payrollData';
+describe('who is left out of a payroll', () => {
+  const emp = (id: string, extra: any = {}) => ({ id, first_name: id, surname: 'X', employee_no: id, classification: 'permanent', status: 'active', start_date: '2026-01-01', scheduled_days: [1, 2, 3, 4, 5], ordinarily_works_sunday: false, normal_hours_per_day: 9, unpaid_break_minutes: 60, ...extra });
+  const t = (freq: string) => [{ employee_id: '', effective_from: '2026-12-05', pay_basis: 'hourly', pay_frequency: freq, hourly_rate: 30.23 }];
+  const inp: any = { employees: [emp('Dudu'), emp('Thomas'), emp('Weekly')], terms: { Dudu: t('monthly'), Weekly: t('weekly') }, attendance: [], absences: [], items: [], rules: [], holidays: [], dob: {} };
+  it('explains a wrong pay frequency and missing pay terms', () => {
+    const s = skippedEmployees(inp, { start: '2026-11-30', end: '2026-12-06', frequency: 'weekly', filter: 'all' });
+    expect(s).toEqual([{ name: 'Dudu X', reason: 'paid monthly — choose “monthly” above', frequency: 'monthly' }, { name: 'Thomas X', reason: 'no pay terms yet (Employees → Pay & terms)' }]);
+  });
+  it('finds the usual pay frequency', () => {
+    expect(usualFrequency({ ...inp, terms: { Dudu: t('monthly'), Thomas: t('monthly'), Weekly: t('weekly') } })).toBe('monthly');
+  });
+});

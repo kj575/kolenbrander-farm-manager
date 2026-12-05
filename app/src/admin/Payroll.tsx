@@ -1,12 +1,12 @@
 // =====================================================================
 // FM360 · Payroll: Generate → Review → Approve → Pay → Finalise
 // =====================================================================
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../App';
 import type { PayrollLineRow, PayrollRun, PayrollStatus } from '../data/types';
 import { addDays, fmtDate, fmtDateTime, fmtNum, saDate } from '../lib/format';
 import { ENGINE_VERSION, allocateLabour, periodFor, type PayFrequency, type PayrollLine, type PayrollResult } from '../lib/payroll';
-import { labourInputs, loadPayrollInputs, runPayroll, type EmployeeFilter } from '../lib/payrollData';
+import { labourInputs, loadPayrollInputs, runPayroll, skippedEmployees, usualFrequency, type EmployeeFilter } from '../lib/payrollData';
 import { exportCsv, exportExcel, exportPdf } from '../reports/export';
 import { bankSchedule, payslipsPdf } from '../reports/payslip';
 import { Kpi, Modal, useAsync } from '../components/common';
@@ -22,6 +22,15 @@ export function PayrollPage() {
   const [filter, setFilter] = useState<EmployeeFilter>('all');
   const [period, setPeriod] = useState(periodFor('weekly', addDays(saDate(), -1)));
   const [preview, setPreview] = useState<PayrollResult | null>(null);
+  const [skipped, setSkipped] = useState<ReturnType<typeof skippedEmployees>>([]);
+  const chooseFreq = (f: PayFrequency) => { setFreq(f); setPeriod(periodFor(f, f === 'monthly' ? saDate() : addDays(saDate(), -1))); setPreview(null); setSkipped([]); };
+  // start on the pay frequency most employees are paid on
+  useEffect(() => { if (!canViewPay) return; let alive = true;
+    Promise.all([api.listEmployees(), api.listTerms()]).then(([employees, termsAll]) => {
+      const terms: Record<string, any[]> = {}; for (const t of termsAll) (terms[t.employee_id] ??= []).push(t);
+      const f = usualFrequency({ employees, terms } as any); if (alive && f && f !== 'weekly') chooseFreq(f);
+    }).catch(() => undefined);
+    return () => { alive = false; }; }, [api, canViewPay]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [open, setOpen] = useState<PayrollRun | null>(null);
@@ -34,6 +43,7 @@ export function PayrollPage() {
     try {
       const inp = await loadPayrollInputs(api, period.start, period.end);
       setPreview(runPayroll(inp, { start: period.start, end: period.end, frequency: freq, filter, timezone: config.farm.timezone, sdlLiable: sdl }));
+      setSkipped(skippedEmployees(inp, { start: period.start, end: period.end, frequency: freq, filter }));
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
   const saveDraft = async () => {
@@ -56,7 +66,7 @@ export function PayrollPage() {
       <div className="card">
         <h3>Generate payroll</h3>
         <div className="row">
-          <div className="tabs" style={{ margin: 0 }}>{(['weekly', 'fortnightly', 'monthly', 'daily'] as PayFrequency[]).map((f) => <button key={f} className={freq === f ? 'on' : ''} onClick={() => { setFreq(f); setPeriod(periodFor(f, f === 'monthly' ? saDate() : addDays(saDate(), -1))); setPreview(null); }}>{f}</button>)}</div>
+          <div className="tabs" style={{ margin: 0 }}>{(['weekly', 'fortnightly', 'monthly', 'daily'] as PayFrequency[]).map((f) => <button key={f} className={freq === f ? 'on' : ''} onClick={() => chooseFreq(f)}>{f}</button>)}</div>
           <select value={filter} onChange={(e) => { setFilter(e.target.value as EmployeeFilter); setPreview(null); }} style={{ width: 210 }}>
             <option value="all">All employees</option><option value="permanent">Permanent employees only</option><option value="casual">Casual workers only</option><option value="seasonal">Seasonal employees only</option><option value="fixed_term">Fixed-term only</option></select>
           <input type="date" value={period.start} onChange={(e) => { setPeriod({ ...period, start: e.target.value }); setPreview(null); }} style={{ width: 150 }} />
@@ -65,6 +75,12 @@ export function PayrollPage() {
         </div>
         <p className="small muted">Uses approved attendance, approved leave and the employment terms and statutory rules that applied in this period. Employees are included when their pay frequency matches. Calculations: {ENGINE_VERSION} (deterministic — no AI arithmetic).</p>
         {err && <div className="error">{err}</div>}
+        {preview && skipped.length > 0 && (
+          <div className="warn mt" data-testid="payroll-skipped">
+            <b>{preview.lines.length === 0 ? 'Nobody is in this payroll.' : `${skipped.length} employee(s) not in this payroll:`}</b>
+            <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>{skipped.map((x) => <li key={x.name}>{x.name}: {x.reason}</li>)}</ul>
+            {(() => { const f = skipped.find((x) => x.frequency)?.frequency; return f ? <button className="btn small mt" onClick={() => chooseFreq(f)}>Switch to {f} payroll</button> : null; })()}
+          </div>)}
       </div>
       {preview && <PayrollReview result={preview} footer={<button className="btn" disabled={busy || !preview.lines.length} onClick={saveDraft}>Save as draft payroll →</button>} />}
       <div className="card"><h3>Payroll register</h3>

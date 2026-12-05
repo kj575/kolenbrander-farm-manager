@@ -40,6 +40,30 @@ export function runPayroll(inp: PayrollInputs, p: { start: string; end: string; 
     inp.terms, inp.attendance, inp.absences, inp.items, { periodStart: p.start, periodEnd: p.end, frequency: p.frequency, timezone: p.timezone, rules: inp.rules, holidays: inp.holidays, sdlLiable: p.sdlLiable });
 }
 
+/** Employees left out of a payroll run, and why (so an empty or short payroll explains itself). */
+export function skippedEmployees(inp: PayrollInputs, p: { start: string; end: string; frequency: PayFrequency; filter: EmployeeFilter }): { name: string; reason: string; frequency?: PayFrequency }[] {
+  const out: { name: string; reason: string; frequency?: PayFrequency }[] = [];
+  for (const e of inp.employees) {
+    if (e.status === 'terminated' && (!e.end_date || e.end_date < p.start)) continue;
+    const name = `${e.first_name} ${e.surname}`;
+    const terms = (inp.terms[e.id] ?? []).filter((t) => t.effective_from <= p.end).sort((a, b) => b.effective_from.localeCompare(a.effective_from))[0];
+    if (p.filter !== 'all' && e.classification !== p.filter) continue;   // the filter was chosen on purpose
+    if (e.status === 'suspended') out.push({ name, reason: 'suspended' });
+    else if (e.start_date > p.end) out.push({ name, reason: `starts on ${e.start_date}, after this period` });
+    else if (e.end_date && e.end_date < p.start) out.push({ name, reason: `left on ${e.end_date}, before this period` });
+    else if (!terms) out.push({ name, reason: (inp.terms[e.id] ?? []).length ? 'pay terms start after this period' : 'no pay terms yet (Employees → Pay & terms)' });
+    else if (terms.pay_frequency !== p.frequency) out.push({ name, reason: `paid ${terms.pay_frequency} — choose “${terms.pay_frequency}” above`, frequency: terms.pay_frequency as PayFrequency });
+  }
+  return out;
+}
+
+/** The pay frequency most employees are on (to start the payroll screen on the right one). */
+export function usualFrequency(inp: PayrollInputs): PayFrequency | null {
+  const n: Record<string, number> = {};
+  for (const e of inp.employees) { if (e.status !== 'active') continue; const t = (inp.terms[e.id] ?? []).slice(-1)[0]; if (t) n[t.pay_frequency] = (n[t.pay_frequency] ?? 0) + 1; }
+  return (Object.entries(n).sort((a, b) => b[1] - a[1])[0]?.[0] as PayFrequency) ?? null;
+}
+
 /** Attendance summary per employee (days, hours, absences) — no money involved. */
 export function attendanceSummary(inp: PayrollInputs, start: string, end: string) {
   return inp.employees.map((e) => {
