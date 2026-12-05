@@ -384,8 +384,12 @@ export function AttendancePage() {
     return { employees, att, exc, corr };
   }, [api, from, to]);
   const [fix, setFix] = useState<{ session: AttendanceSession | null; employee_id: string } | null>(null);
+  const [who, setWho] = useState<string>('all');
+  const [showVoid, setShowVoid] = useState(true);
   const isMgr = profile.role === 'admin';
   if (!d.data) return <div className="muted">Loading…</div>;
+  const rows = [...d.data.att].reverse().filter((a) => (who === 'all' || a.employee_id === who) && (showVoid || a.status !== 'void'));
+  const totalMin = rows.filter((a) => a.status !== 'void').reduce((t, a) => t + workedMinutes(a), 0);
   const emp = (id: string) => d.data!.employees.find((e) => e.id === id);
   const pendingCorr = d.data.corr.filter((c) => c.status === 'pending');
   const pendingExc = d.data.exc.filter((x) => x.status === 'pending');
@@ -402,12 +406,19 @@ export function AttendancePage() {
         </div>
       )}
       <div className="row mb"><input type="date" value={from} onChange={(e) => setFrom(e.target.value)} style={{ width: 160 }} /><input type="date" value={to} max={today} onChange={(e) => setTo(e.target.value)} style={{ width: 160 }} />
-        {isMgr && <button className="btn secondary small" onClick={() => setFix({ session: null, employee_id: d.data!.employees[0]?.id })}>+ Add missing record</button>}</div>
+        <select aria-label="Employee" value={who} onChange={(e) => setWho(e.target.value)} style={{ width: 220 }}>
+          <option value="all">All employees</option>
+          {[...d.data.employees].sort((a, b) => empName(a).localeCompare(empName(b))).map((e) => <option key={e.id} value={e.id}>{empName(e)}{e.status !== 'active' ? ` (${e.status})` : ''}</option>)}
+        </select>
+        <label className="small"><input type="checkbox" checked={showVoid} onChange={(e) => setShowVoid(e.target.checked)} /> show voided</label>
+        {isMgr && <button className="btn secondary small" onClick={() => setFix({ session: null, employee_id: who !== 'all' ? who : d.data!.employees[0]?.id })}>+ Add missing record</button>}</div>
+      <div className="small muted mb" data-testid="attendance-summary">{rows.length} record{rows.length === 1 ? '' : 's'}{who !== 'all' ? ` for ${empName(emp(who))}` : ''} · {minutesToHM(totalMin)} worked (voided records not counted)</div>
       <div className="card"><div className="table-wrap"><table className="data">
         <thead><tr><th>Date</th><th>Employee</th><th>In</th><th>Out</th><th className="num">Worked</th><th>Captured / received</th><th>Photos</th><th>Flags</th><th></th></tr></thead>
-        <tbody>{[...d.data.att].reverse().map((a) => <tr key={a.id} style={{ opacity: a.status === 'void' ? 0.5 : 1 }}>
+        <tbody>{rows.length === 0 && <tr><td colSpan={9} className="muted">No attendance records for this choice.</td></tr>}
+          {rows.map((a) => <tr key={a.id} style={{ opacity: a.status === 'void' ? 0.5 : 1 }}>
           <td>{fmtDate(a.work_date)}</td><td>{empName(emp(a.employee_id))}</td><td>{fmtTime(a.clock_in_at)}</td><td>{a.clock_out_at ? fmtTime(a.clock_out_at) : <span className="badge orange">open</span>}</td>
-          <td className="num">{minutesToHM(workedMinutes(a))}</td><td className="small muted">{fmtTime(a.clock_in_at)} / {fmtTime(a.clock_in_received_at)}</td>
+          <td className="num">{a.status === 'void' ? <span className="badge">voided</span> : minutesToHM(workedMinutes(a))}</td><td className="small muted">{fmtTime(a.clock_in_at)} / {fmtTime(a.clock_in_received_at)}</td>
           <td><div className="row"><Photo path={a.clock_in_photo_path} /><Photo path={a.clock_out_photo_path} /></div></td>
           <td>{a.flags.map((f) => <span key={f} className={'badge ' + (f === 'face_not_confirmed' ? 'red' : 'orange')}>{f.replace(/_/g, ' ')}</span>)}</td>
           <td>{isMgr && <button className="btn ghost small" onClick={() => setFix({ session: a, employee_id: a.employee_id })}>Correct</button>}</td></tr>)}</tbody>

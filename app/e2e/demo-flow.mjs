@@ -244,6 +244,9 @@ await d.screenshot({ path: `${out}/admin-payroll-final.png`, fullPage: true });
 // (demo data is per browser: approve Levy's sick-leave record in the phone browser, where the owner is now signed in)
 await page.goto(BASE + '/admin/attendance');
 await page.waitForSelector('text=Awaiting management approval');
+await page.selectOption('select[aria-label="Employee"]', { label: 'Levy Supervisor' });
+ok((await page.innerText('[data-testid=attendance-summary]')).includes('for Levy Supervisor') && !(await page.isVisible('td:has-text("Employee 03")')), 'attendance filtered to one employee');
+await page.selectOption('select[aria-label="Employee"]', 'all');
 await page.click('button:has-text("Approve") >> nth=0');
 await page.waitForSelector('text=Awaiting management approval', { state: 'detached', timeout: 8000 });
 ok(true, 'management approves the sick-leave record captured by Levy');
