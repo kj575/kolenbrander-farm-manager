@@ -9,7 +9,7 @@ import { addDays, fmtDate, fmtDateTime, fmtNum, fmtTime, minutesToHM, parseAmoun
 import { isoDow, periodFor, saPublicHolidays } from '../lib/payroll';
 import { leaveBalances, leaveDays } from '../lib/leave';
 import { loadPayrollInputs, runPayroll } from '../lib/payrollData';
-import { DateField, Kpi, Modal, Photo, compressPhoto, dobFromSaId, useAsync } from '../components/common';
+import { DateField, Kpi, LiveCamera, Modal, Photo, compressPhoto, dobFromSaId, useAsync } from '../components/common';
 import { EXCEPTION_LABELS, empName, workedMinutes } from '../operator/Attendance';
 
 const CLASS_LABEL: Record<string, string> = { permanent: 'Permanent', casual: 'Casual', seasonal: 'Seasonal', fixed_term: 'Fixed-term', contractor: 'Contractor' };
@@ -124,10 +124,24 @@ function EmployeeEditor({ e: initial, isNew, onClose }: { e: Employee; isNew: bo
   const [ok, setOk] = useState<string | null>(null);
   const canEdit = profile.role === 'admin';
   const set = (k: keyof Employee, v: any) => setE({ ...e, [k]: v });
+  const [cam, setCam] = useState(false);
+  const [registered, setRegistered] = useState(!isNew);
+  /** Uploads the profile photo and, for an existing employee, saves it straight away (no extra Save needed). */
+  const savePhoto = async (blob: Blob) => {
+    setErr(null); setOk(null);
+    const path = `${api.farmId()}/employees/${e.id}/profile-${Date.now()}.jpg`;
+    try {
+      await api.uploadPhoto(path, blob);
+      const next = { ...e, photo_path: path };
+      setE(next);
+      if (!registered) setOk('Photo added — press Save employee to register.');
+      else { await api.saveEmployee(next); setOk('Profile photo saved.'); }
+    } catch (x: any) { setErr(x.message); }
+  };
   const save = async () => {
     setErr(null); setOk(null);
     if (!e.first_name.trim() || !e.surname.trim()) return setErr('Name and surname are required');
-    try { await api.saveEmployee(e); setOk('Saved'); if (isNew) setTab('pay'); } catch (x: any) { setErr(x.message); }
+    try { await api.saveEmployee(e); setRegistered(true); setOk('Saved'); if (isNew) setTab('pay'); } catch (x: any) { setErr(x.message); }
   };
   const f = (k: keyof Employee, label: string, type = 'text') => <label className="field"><span>{label}</span><input type={type} disabled={!canEdit} value={(e[k] as any) ?? ''} onChange={(ev) => set(k, type === 'number' ? Number(ev.target.value) : ev.target.value || null)} /></label>;
   return (
@@ -141,9 +155,11 @@ function EmployeeEditor({ e: initial, isNew, onClose }: { e: Employee; isNew: bo
         <div className="card">
           <div className="row" style={{ alignItems: 'flex-start' }}>
             <div style={{ textAlign: 'center' }}><Photo path={e.photo_path} className="thumb" />
-              {canEdit && <label className="btn ghost small" style={{ display: 'block' }}>Profile photo<input type="file" accept="image/*" capture="user" style={{ display: 'none' }} onChange={async (ev) => {
-                const file = ev.target.files?.[0]; if (!file) return; const path = `${api.farmId()}/employees/${e.id}/profile-${Date.now()}.jpg`;
-                try { await api.uploadPhoto(path, await compressPhoto(file)); set('photo_path', path); setOk('Photo uploaded — press Save'); } catch (x: any) { setErr(x.message); } }} /></label>}
+              {canEdit && <>
+                <button className="btn small" style={{ display: 'block', margin: '6px auto' }} onClick={() => setCam(true)}>📷 {e.photo_path ? 'New profile photo' : 'Add profile photo'}</button>
+                <label className="btn ghost small" style={{ display: 'block' }}>From gallery<input type="file" accept="image/*" style={{ display: 'none' }} onChange={async (ev) => {
+                  const file = ev.target.files?.[0]; ev.target.value = ''; if (file) await savePhoto(await compressPhoto(file)); }} /></label>
+              </>}
               <div className="small muted" style={{ maxWidth: 120 }}>Used by the supervisor to verify identity at clock-in.</div></div>
             <div className="grid two" style={{ flex: 1 }}>
               {f('employee_no', 'Employee number')}{f('first_name', 'First name')}{f('surname', 'Surname')}{f('known_as', 'Known as')}{f('job_title', 'Job description')}
@@ -162,6 +178,12 @@ function EmployeeEditor({ e: initial, isNew, onClose }: { e: Employee; isNew: bo
           {canEdit && <button className="btn" onClick={save}>Save employee</button>}
         </div>
       )}
+      {cam && (
+        <Modal onClose={() => setCam(false)}>
+          <h2>Profile photo — {empName(e) || 'new employee'}</h2>
+          <p className="small muted">Face the person to the camera in good light, like a passport photo.</p>
+          <LiveCamera stampLines={[empName(e) || 'Employee', 'Profile photo']} onCancel={() => setCam(false)} onCapture={async (b) => { setCam(false); if (b) await savePhoto(b); }} />
+        </Modal>)}
       {tab === 'pay' && canViewPay && <TermsTab employee={e} canEdit={canEdit} />}
       {tab === 'private' && canViewPay && <ConfidentialTab employee={e} canEdit={canEdit} />}
       {tab === 'leave' && <LeaveTab employee={e} />}

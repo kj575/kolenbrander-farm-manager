@@ -292,6 +292,12 @@ await page.screenshot({ path: `${out}/levy-approved.png`, fullPage: true });
 // ---- Pay terms typed with a comma (South African keyboards) ----
 await page.goto(BASE + '/admin/employees');
 await page.click('td:has-text("E004")');
+// profile photo taken inside FM360 and saved straight away
+await page.click('button:has-text("Add profile photo")');
+await page.waitForFunction(() => { const v = document.querySelector('.camera video'); return v && v.videoWidth > 0; }, null, { timeout: 15000 });
+await page.click('.modal >> text=TAKE PHOTO'); await page.click('.modal >> text=✓ SAVE');
+await page.waitForSelector('text=Profile photo saved.', { timeout: 8000 });
+ok(await page.isVisible('button:has-text("New profile photo")'), 'profile photo taken in the app and saved without a separate Save');
 await page.click('button:has-text("Pay & terms")');
 await page.selectOption('label:has-text("Pay basis") select', 'hourly');
 await page.fill('label:has-text("Hourly rate") input', '30,23');
