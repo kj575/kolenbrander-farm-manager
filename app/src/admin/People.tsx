@@ -183,7 +183,11 @@ function EmployeeEditor({ e: initial, isNew, onClose }: { e: Employee; isNew: bo
           <UsualWork e={e} canEdit={canEdit} set={set} />
           <div className="field"><span><b>Working days</b></span><div className="row">{DAYS.map((d, i) => <label key={d} className="small"><input type="checkbox" disabled={!canEdit} checked={e.scheduled_days.includes(i + 1)}
             onChange={(ev) => set('scheduled_days', ev.target.checked ? [...e.scheduled_days, i + 1].sort() : e.scheduled_days.filter((x) => x !== i + 1))} /> {d}</label>)}
-            <label className="small"><input type="checkbox" disabled={!canEdit} checked={e.ordinarily_works_sunday} onChange={(ev) => set('ordinarily_works_sunday', ev.target.checked)} /> Ordinarily works Sundays (1.5× instead of 2×)</label></div></div>
+            <label className="small"><input type="checkbox" disabled={!canEdit} checked={e.ordinarily_works_sunday} onChange={(ev) => set('ordinarily_works_sunday', ev.target.checked)} /> Ordinarily works Sundays (1.5× instead of 2×)</label></div>
+            <div className="small muted" style={{ marginTop: 4 }}>Public holidays are paid when they fall on a ticked working day (BCEA s18).
+              {e.classification === 'casual' || e.classification === 'seasonal'
+                ? <> For a casual worker who only comes when called, <b>untick all days</b> — then public holidays are not paid. If they work fixed days every week, the law treats those as their ordinary days and the holidays must be paid.</>
+                : <> Workers who only come when called: untick all days.</>}</div></div>
           {canEdit && <button className="btn" onClick={save}>Save employee</button>}
         </div>
       )}
