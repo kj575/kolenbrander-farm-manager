@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useApp } from '../App';
 import type { AttendanceSession, Employee, EmployeeConfidential, EmployeeTerms, LeaveRequest } from '../data/types';
-import { addDays, fmtDate, fmtDateTime, fmtNum, fmtTime, minutesToHM, saDate, uuid } from '../lib/format';
+import { addDays, fmtDate, fmtDateTime, fmtNum, fmtTime, minutesToHM, parseAmount, saDate, uuid } from '../lib/format';
 import { isoDow, periodFor, saPublicHolidays } from '../lib/payroll';
 import { leaveBalances, leaveDays } from '../lib/leave';
 import { loadPayrollInputs, runPayroll } from '../lib/payrollData';
@@ -106,8 +106,8 @@ export function EmployeesPage() {
       <div className="tabs"><button className={filter === 'active' ? 'on' : ''} onClick={() => setFilter('active')}>Active</button><button className={filter === 'all' ? 'on' : ''} onClick={() => setFilter('all')}>All</button></div>
       <div className="card"><div className="table-wrap"><table className="data">
         <thead><tr><th></th><th>No.</th><th>Name</th><th>Job</th><th>Type</th><th>Since</th><th>Status</th><th></th></tr></thead>
-        <tbody>{rows.map((e) => <tr key={e.id}><td><Photo path={e.photo_path} /></td><td>{e.employee_no}</td><td>{empName(e)}</td><td>{e.job_title}</td><td>{CLASS_LABEL[e.classification]}</td><td>{fmtDate(e.start_date)}</td>
-          <td><span className={'badge ' + (e.status === 'active' ? 'green' : 'orange')}>{e.status}</span></td><td><button className="btn ghost small" onClick={() => setEdit(e)}>Open</button></td></tr>)}</tbody>
+        <tbody>{rows.map((e) => <tr key={e.id} onClick={() => setEdit(e)} style={{ cursor: 'pointer' }}><td><Photo path={e.photo_path} /></td><td>{e.employee_no}</td><td>{empName(e)}</td><td>{e.job_title}</td><td>{CLASS_LABEL[e.classification]}</td><td>{fmtDate(e.start_date)}</td>
+          <td><span className={'badge ' + (e.status === 'active' ? 'green' : 'orange')}>{e.status}</span></td><td><button className="btn ghost small" onClick={(ev) => { ev.stopPropagation(); setEdit(e); }}>Open</button></td></tr>)}</tbody>
       </table></div>{rows.length === 0 && <div className="muted">No employees yet.</div>}</div>
       <p className="small muted">An employee's classification (casual, seasonal…) never removes statutory protections: minimum wage, UIF, leave and overtime rules still apply.</p>
     </>
@@ -190,10 +190,13 @@ function TermsTab({ employee, canEdit }: { employee: Employee; canEdit: boolean 
   const rules = useAsync(() => api.listStatutoryRules(), [api]);
   const cur = terms.data?.[terms.data.length - 1];
   const [t, setT] = useState<EmployeeTerms>({ employee_id: employee.id, effective_from: saDate(), pay_basis: employee.classification === 'permanent' ? 'monthly' : 'hourly', pay_frequency: employee.classification === 'permanent' ? 'monthly' : 'weekly', hourly_rate: null, daily_rate: null, monthly_salary: null, ordinary_hours_per_week: 45, annual_leave_days: 15, uif_applicable: true, paye_applicable: true });
+  // what was typed (keeps "30," while typing; comma or dot both work)
+  const [txt, setTxt] = useState({ rate: '', hours: '45', leave: '15' });
   const [item, setItem] = useState({ kind: 'allowance', description: '', amount: '', taxable: true, item_date: saDate(), recurring: false, consent_reference: '' });
   const [err, setErr] = useState<string | null>(null);
   const nmw = rules.data?.filter((r) => r.key === 'minimum_wage' && r.effective_from <= t.effective_from).sort((a, b) => b.effective_from.localeCompare(a.effective_from))[0]?.value.hourly;
-  const eff = t.pay_basis === 'hourly' ? t.hourly_rate : t.pay_basis === 'daily' ? (t.daily_rate ?? 0) / (employee.normal_hours_per_day || 9) : (t.monthly_salary ?? 0) / 4.33 / (t.ordinary_hours_per_week || 45);
+  const rate = parseAmount(txt.rate); const hoursWk = parseAmount(txt.hours);
+  const eff = rate === null ? null : t.pay_basis === 'hourly' ? rate : t.pay_basis === 'daily' ? rate / (employee.normal_hours_per_day || 9) : rate / 4.33 / (hoursWk || 45);
   return (
     <>
       <div className="card">
@@ -210,18 +213,27 @@ function TermsTab({ employee, canEdit }: { employee: Employee; canEdit: boolean 
             <label className="field"><span>Effective from</span><input type="date" value={t.effective_from} onChange={(ev) => setT({ ...t, effective_from: ev.target.value })} /></label>
             <label className="field"><span>Pay basis</span><select value={t.pay_basis} onChange={(ev) => setT({ ...t, pay_basis: ev.target.value as any })}><option value="hourly">Hourly</option><option value="daily">Daily</option><option value="monthly">Fixed monthly salary</option></select></label>
             <label className="field"><span>Paid</span><select value={t.pay_frequency} onChange={(ev) => setT({ ...t, pay_frequency: ev.target.value as any })}><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="fortnightly">Fortnightly</option><option value="monthly">Monthly</option></select></label>
-            {t.pay_basis === 'hourly' && <label className="field"><span>Hourly rate (R)</span><input value={t.hourly_rate ?? ''} onChange={(ev) => setT({ ...t, hourly_rate: ev.target.value ? Number(ev.target.value) : null })} /></label>}
-            {t.pay_basis === 'daily' && <label className="field"><span>Daily rate (R)</span><input value={t.daily_rate ?? ''} onChange={(ev) => setT({ ...t, daily_rate: ev.target.value ? Number(ev.target.value) : null })} /></label>}
-            {t.pay_basis === 'monthly' && <label className="field"><span>Monthly salary (R)</span><input value={t.monthly_salary ?? ''} onChange={(ev) => setT({ ...t, monthly_salary: ev.target.value ? Number(ev.target.value) : null })} /></label>}
-            <label className="field"><span>Ordinary hours per week</span><input value={t.ordinary_hours_per_week} onChange={(ev) => setT({ ...t, ordinary_hours_per_week: Number(ev.target.value) })} /></label>
-            <label className="field"><span>Annual leave (working days / cycle)</span><input value={t.annual_leave_days} onChange={(ev) => setT({ ...t, annual_leave_days: Number(ev.target.value) })} /></label>
+            <label className="field"><span>{t.pay_basis === 'hourly' ? 'Hourly rate (R)' : t.pay_basis === 'daily' ? 'Daily rate (R)' : 'Monthly salary (R)'}</span>
+              <input inputMode="decimal" placeholder={t.pay_basis === 'hourly' ? 'e.g. 30,23' : t.pay_basis === 'daily' ? 'e.g. 272,07' : 'e.g. 5 500'} value={txt.rate} onChange={(ev) => setTxt({ ...txt, rate: ev.target.value })} /></label>
+            <label className="field"><span>Ordinary hours per week</span><input inputMode="decimal" value={txt.hours} onChange={(ev) => setTxt({ ...txt, hours: ev.target.value })} /></label>
+            <label className="field"><span>Annual leave (working days / cycle)</span><input inputMode="decimal" value={txt.leave} onChange={(ev) => setTxt({ ...txt, leave: ev.target.value })} /></label>
           </div>
           <div className="row"><label className="small"><input type="checkbox" checked={t.uif_applicable} onChange={(ev) => setT({ ...t, uif_applicable: ev.target.checked })} /> UIF applies</label>
             <label className="small"><input type="checkbox" checked={t.paye_applicable} onChange={(ev) => setT({ ...t, paye_applicable: ev.target.checked })} /> PAYE applies</label>
             {!t.uif_applicable && <input placeholder="Reason UIF does not apply (required)" value={t.exemption_reason ?? ''} onChange={(ev) => setT({ ...t, exemption_reason: ev.target.value })} style={{ flex: 1 }} />}</div>
           {nmw && eff !== null && eff < nmw && <div className="error">Effective rate R{eff.toFixed(2)}/h is below the national minimum wage of R{nmw.toFixed(2)}/h.</div>}
           {err && <div className="error">{err}</div>}
-          <button className="btn mt" onClick={async () => { setErr(null); try { await api.addTerms(t); terms.reload(); } catch (x: any) { setErr(x.message); } }}>Save pay terms</button>
+          <button className="btn mt" onClick={async () => {
+            setErr(null);
+            const leave = parseAmount(txt.leave);
+            if (rate === null || rate <= 0) return setErr(`Enter the ${t.pay_basis === 'hourly' ? 'hourly rate' : t.pay_basis === 'daily' ? 'daily rate' : 'monthly salary'} (for example 30,23).`);
+            if (hoursWk === null || hoursWk <= 0 || hoursWk > 60) return setErr('Enter the ordinary hours per week (for example 45).');
+            if (leave === null || leave < 0) return setErr('Enter the annual leave days (for example 15).');
+            if (!t.uif_applicable && !t.exemption_reason?.trim()) return setErr('Give the reason UIF does not apply.');
+            const row: EmployeeTerms = { ...t, hourly_rate: t.pay_basis === 'hourly' ? rate : null, daily_rate: t.pay_basis === 'daily' ? rate : null,
+              monthly_salary: t.pay_basis === 'monthly' ? rate : null, ordinary_hours_per_week: hoursWk, annual_leave_days: leave };
+            try { await api.addTerms(row); terms.reload(); setTxt({ ...txt, rate: '' }); } catch (x: any) { setErr(x.message); }
+          }}>Save pay terms</button>
         </div>
       )}
       <div className="card"><h3>Allowances, bonuses, advances & deductions</h3>
@@ -230,11 +242,11 @@ function TermsTab({ employee, canEdit }: { employee: Employee; canEdit: boolean 
         {canEdit && <div className="row mt">
           <select value={item.kind} onChange={(ev) => setItem({ ...item, kind: ev.target.value })} style={{ width: 160 }}>{['allowance', 'bonus', 'reimbursement', 'advance', 'advance_recovery', 'deduction'].map((k) => <option key={k} value={k}>{k.replace('_', ' ')}</option>)}</select>
           <input placeholder="Description" value={item.description} onChange={(ev) => setItem({ ...item, description: ev.target.value })} style={{ width: 200 }} />
-          <input placeholder="R" value={item.amount} onChange={(ev) => setItem({ ...item, amount: ev.target.value })} style={{ width: 90 }} />
+          <input placeholder="R" inputMode="decimal" value={item.amount} onChange={(ev) => setItem({ ...item, amount: ev.target.value })} style={{ width: 90 }} />
           <input type="date" value={item.item_date} onChange={(ev) => setItem({ ...item, item_date: ev.target.value })} style={{ width: 150 }} />
           <label className="small"><input type="checkbox" checked={item.recurring} onChange={(ev) => setItem({ ...item, recurring: ev.target.checked })} /> every period</label>
           {['deduction', 'advance_recovery'].includes(item.kind) && <input placeholder="Written consent / order ref (required)" value={item.consent_reference} onChange={(ev) => setItem({ ...item, consent_reference: ev.target.value })} style={{ width: 220 }} />}
-          <button className="btn small" onClick={async () => { setErr(null); try { await api.addItem({ id: uuid(), employee_id: employee.id, kind: item.kind as any, description: item.description, amount: Number(item.amount), taxable: !['reimbursement', 'advance', 'advance_recovery', 'deduction'].includes(item.kind), item_date: item.item_date, recurring: item.recurring, consent_reference: item.consent_reference || null }); items.reload(); setItem({ ...item, description: '', amount: '' }); } catch (x: any) { setErr(x.message); } }}>Add</button></div>}
+          <button className="btn small" onClick={async () => { setErr(null); if (!(parseAmount(item.amount)! > 0)) return setErr('Enter the amount (for example 250,00).'); try { await api.addItem({ id: uuid(), employee_id: employee.id, kind: item.kind as any, description: item.description, amount: parseAmount(item.amount) ?? NaN, taxable: !['reimbursement', 'advance', 'advance_recovery', 'deduction'].includes(item.kind), item_date: item.item_date, recurring: item.recurring, consent_reference: item.consent_reference || null }); items.reload(); setItem({ ...item, description: '', amount: '' }); } catch (x: any) { setErr(x.message); } }}>Add</button></div>}
       </div>
     </>
   );

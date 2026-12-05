@@ -197,3 +197,19 @@ describe('rainfall', () => {
     expect(effectiveRainMm(10, { effective_rainfall_pct: 70, approved_by: 'owner' })).toBe(7);
   });
 });
+
+import { parseAmount } from './format';
+describe('amounts typed on any keyboard', () => {
+  it('reads comma and dot decimals, spaces and R', () => {
+    expect(parseAmount('30,23')).toBe(30.23);
+    expect(parseAmount('30.23')).toBe(30.23);
+    expect(parseAmount('R 5 500')).toBe(5500);
+    expect(parseAmount('1 250,50')).toBe(1250.5);
+    expect(parseAmount('1,250.50')).toBe(1250.5);
+    expect(parseAmount('1.250,50')).toBe(1250.5);
+    expect(parseAmount('30,')).toBe(30);
+    expect(parseAmount('')).toBeNull();
+    expect(parseAmount('NaN')).toBeNull();
+    expect(parseAmount('abc')).toBeNull();
+  });
+});

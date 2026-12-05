@@ -94,3 +94,16 @@ export const NO_IRRIGATION_LABELS: Record<string, string> = {
   rainfall: 'Rainfall', maintenance: 'Maintenance', water_shortage: 'Water shortage',
   management_instruction: 'Management instruction', equipment_failure: 'Equipment failure', other: 'Other',
 };
+
+/** Reads an amount typed as "30.23", "30,23", "R 1 250,50" or "1,250.50"; null when empty or not a number. */
+export function parseAmount(s: string | number | null | undefined): number | null {
+  if (s === null || s === undefined) return null;
+  if (typeof s === 'number') return Number.isFinite(s) ? s : null;
+  let t = s.replace(/[R\s ]/gi, '');
+  if (!t) return null;
+  if (t.includes(',') && t.includes('.')) t = t.lastIndexOf(',') > t.lastIndexOf('.') ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
+  else t = t.replace(',', '.');
+  if (!/^-?\d*\.?\d+$|^-?\d+\.$/.test(t)) return null;
+  const n = Number(t);
+  return Number.isFinite(n) ? n : null;
+}

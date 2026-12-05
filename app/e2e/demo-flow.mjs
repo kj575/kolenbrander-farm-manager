@@ -243,7 +243,7 @@ await page.click('button:has-text("Approve") >> nth=0');
 await page.waitForSelector('text=Awaiting management approval', { state: 'detached', timeout: 8000 });
 ok(true, 'management approves the sick-leave record captured by Levy');
 await d.goto(BASE + '/admin/labour'); await d.waitForSelector('text=By cost type'); ok(await d.isVisible('text=Farm production — by job'), 'labour cost split by cost type and work place');
-await d.goto(BASE + '/admin/settings'); await d.waitForSelector('text=Work places'); ok(await d.isVisible("td:has-text('MTS depot')"), 'work places listed in farm settings');
+await d.goto(BASE + '/admin/settings'); await d.waitForSelector('text=Work places'); await d.waitForSelector("td:has-text('MTS depot')", { timeout: 8000 }).catch(() => {}); ok(await d.isVisible("td:has-text('MTS depot')"), 'work places listed in farm settings');
 
 // ---- Owner approves today's program with one tap; Levy sees "go ahead" ----
 await page.goto(BASE + '/admin');
@@ -283,5 +283,16 @@ await page.click('text=earlier items');
 ok(await page.isVisible('text=Post-harvest fertiliser') && await page.isVisible('[data-testid=program-item]:has-text("Potassium (nut fill)") >> text=✓ Done'), 'fertiliser program page: whole season, with what was done');
 await page.screenshot({ path: `${out}/admin-fertiliser.png`, fullPage: true });
 await page.screenshot({ path: `${out}/levy-approved.png`, fullPage: true });
+
+// ---- Pay terms typed with a comma (South African keyboards) ----
+await page.goto(BASE + '/admin/employees');
+await page.click('td:has-text("E004")');
+await page.click('button:has-text("Pay & terms")');
+await page.selectOption('label:has-text("Pay basis") select', 'hourly');
+await page.fill('label:has-text("Hourly rate") input', '30,23');
+await page.click('text=Save pay terms');
+await page.waitForSelector('td:has-text("30.23")', { timeout: 8000 }).catch(() => {});
+await page.screenshot({ path: `${out}/admin-pay-terms.png`, fullPage: true });
+ok(await page.isVisible('td:has-text("30.23")') || await page.isVisible('td:has-text("30,23")'), 'hourly rate typed as "30,23" is saved');
 await browser.close();
 console.log('ALL E2E CHECKS PASSED');
