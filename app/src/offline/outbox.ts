@@ -24,7 +24,8 @@ export type OutboxOp =
   | { kind: 'correction'; payload: Omit<AttendanceCorrection, 'status' | 'requested_at'> }
   | { kind: 'auger'; payload: AugerCheck }
   | { kind: 'spray'; payload: SprayApplication }
-  | { kind: 'program_done'; payload: ProgramDone; label?: string };
+  | { kind: 'program_done'; payload: ProgramDone; label?: string }
+  | { kind: 'employee_photo'; payload: { employee_id: string; photo_path: string } };
 
 export interface OutboxItem { key: string; seq: number; createdAt: string; op: OutboxOp; attempts: number; lastError: string | null; failed: boolean; label: string; farmId?: string }
 
@@ -56,6 +57,7 @@ function labelOf(op: OutboxOp): string {
     case 'auger': return 'Soil moisture check';
     case 'spray': return 'Spray record';
     case 'program_done': return op.label ?? 'Program task done';
+    case 'employee_photo': return 'Employee profile photo';
   }
 }
 
@@ -104,6 +106,7 @@ async function execute(api: Api, op: OutboxOp) {
     case 'auger': return api.addAugerCheck(op.payload);
     case 'spray': return api.addSprayApplication(op.payload);
     case 'program_done': return api.addProgramDone(op.payload);
+    case 'employee_photo': return api.setEmployeePhoto(op.payload.employee_id, op.payload.photo_path);
   }
 }
 

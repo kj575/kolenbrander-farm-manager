@@ -9,6 +9,7 @@ import { addDays, fmtDate, fmtDateTime, fmtNum, fmtTime, minutesToHM, parseAmoun
 import { isoDow, periodFor, saPublicHolidays } from '../lib/payroll';
 import { leaveBalances, leaveDays } from '../lib/leave';
 import { loadPayrollInputs, runPayroll } from '../lib/payrollData';
+import { enqueue, savePhoto as savePhotoLocal } from '../offline/outbox';
 import { DateField, Kpi, LiveCamera, Modal, Photo, compressPhoto, dobFromSaId, useAsync } from '../components/common';
 import { EXCEPTION_LABELS, empName, workedMinutes } from '../operator/Attendance';
 
@@ -130,13 +131,21 @@ function EmployeeEditor({ e: initial, isNew, onClose }: { e: Employee; isNew: bo
   const savePhoto = async (blob: Blob) => {
     setErr(null); setOk(null);
     const path = `${api.farmId()}/employees/${e.id}/profile-${Date.now()}.jpg`;
+    const next = { ...e, photo_path: path };
     try {
       await api.uploadPhoto(path, blob);
-      const next = { ...e, photo_path: path };
       setE(next);
       if (!registered) setOk('Photo added — press Save employee to register.');
-      else { await api.saveEmployee(next); setOk('Profile photo saved.'); }
-    } catch (x: any) { setErr(x.message); }
+      else { await api.setEmployeePhoto(e.id, path); setOk('Profile photo saved.'); }
+    } catch (x: any) {
+      if (x?.permanent) return setErr(x.message);
+      // no connection to the photo storage: keep it on this device and send it automatically later
+      await savePhotoLocal(path, blob);
+      setE(next);
+      if (registered) await enqueue({ kind: 'employee_photo', payload: { employee_id: e.id, photo_path: path } });
+      setOk(registered ? 'No connection to the photo storage right now — the photo is kept on this device and will upload by itself (see the sync indicator at the top).'
+        : 'Photo kept on this device — press Save employee to register.');
+    }
   };
   const save = async () => {
     setErr(null); setOk(null);

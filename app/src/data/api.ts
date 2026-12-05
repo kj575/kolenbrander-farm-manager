@@ -102,6 +102,7 @@ export interface Api {
   // HR, attendance & payroll
   listEmployees(): Promise<Employee[]>;
   saveEmployee(e: Employee): Promise<void>;
+  setEmployeePhoto(employeeId: string, photoPath: string): Promise<void>;
   getConfidential(employeeId: string): Promise<EmployeeConfidential | null>;
   saveConfidential(c: EmployeeConfidential): Promise<void>;
   listTerms(): Promise<EmployeeTerms[]>;

@@ -226,6 +226,7 @@ export function createSupabaseApi(url: string, anonKey: string): Api {
 
     // ---------------- HR, attendance & payroll ----------------
     async listEmployees() { return num(check(await from('employees').select().order('employee_no')) as any[], ['normal_hours_per_day']); },
+    async setEmployeePhoto(id, path) { check(await from('employees').update({ photo_path: path }).eq('id', id)); },
     async saveEmployee(e) {
       const { farm_id: _f, ...row } = e as any;
       if (row.default_location_id == null) delete row.default_location_id;   // columns added by database update 4

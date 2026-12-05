@@ -359,6 +359,7 @@ export function createDemoApi(): Api {
     async updateMember(userId, ch) { requireAdmin(); const p = db.profiles.find((x) => x.id === userId)!; if (ch.active !== undefined) p.active = ch.active; if (ch.role) p.role = ch.role === 'supervisor' ? 'operator' : ch.role === 'viewer' ? 'viewer' : 'admin'; save(); },
     // ---------------- HR ----------------
     async listEmployees() { return delay(db.hr.employees); },
+    async setEmployeePhoto(id, path) { requireAdmin(); const e = db.hr.employees.find((x) => x.id === id); if (e) e.photo_path = path; save(); },
     async saveEmployee(e) { requireAdmin(); const i = db.hr.employees.findIndex((x) => x.id === e.id); if (i >= 0) db.hr.employees[i] = e; else db.hr.employees.push(e); save(); },
     async getConfidential(id) { requireAdmin(); return delay(db.hr.confidential.find((c) => c.employee_id === id) ?? null); },
     async saveConfidential(c) { requireAdmin(); const i = db.hr.confidential.findIndex((x) => x.employee_id === c.employee_id); if (i >= 0) db.hr.confidential[i] = c; else db.hr.confidential.push(c); save(); },
