@@ -97,3 +97,21 @@ export function NotificationsCard() {
     </div>
   );
 }
+
+/** Farm settings: step-by-step check of the connection to the server, for when something says "Failed to fetch". */
+export function ConnectionCheckCard() {
+  const { api } = useApp();
+  const [rows, setRows] = useState<Awaited<ReturnType<typeof api.connectionCheck>> | null>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="card mt" data-testid="connection-check">
+      <h3>🔧 Connection check</h3>
+      <p className="small muted">If something says “Failed to fetch”, tap this and send a screenshot of the result.</p>
+      <button className="btn small" disabled={busy} onClick={async () => { setBusy(true); try { setRows(await api.connectionCheck()); } finally { setBusy(false); } }}>{busy ? 'Checking…' : 'Check connection'}</button>
+      {rows && (
+        <table className="table small mt"><tbody>{rows.map((r) => (
+          <tr key={r.step}><td>{r.ok ? '✅' : '❌'}</td><td><b>{r.step}</b></td><td style={{ color: r.ok ? undefined : 'var(--red)' }}>{r.detail}</td><td className="muted">{r.ms} ms</td></tr>))}
+        </tbody></table>)}
+    </div>
+  );
+}

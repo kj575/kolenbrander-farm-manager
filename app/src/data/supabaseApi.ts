@@ -342,6 +342,38 @@ export function createSupabaseApi(url: string, anonKey: string): Api {
     async savePushSubscription(endpoint, p256dh, auth, ua) { check(await sb.rpc('save_push_subscription', { p_endpoint: endpoint, p_p256dh: p256dh, p_auth: auth, p_user_agent: ua })); },
     async sendTestPush() { return check(await sb.rpc('send_test_push')) as number; },
     async setPushConfig(url, secret, publicKey) { check(await sb.rpc('set_push_config', { p_url: url, p_secret: secret, p_public_key: publicKey })); },
+    async connectionCheck() {
+      const out: { step: string; ok: boolean; detail: string; ms: number }[] = [];
+      const run = async (step: string, fn: () => Promise<string>) => {
+        const t = performance.now();
+        try { out.push({ step, ok: true, detail: await fn(), ms: Math.round(performance.now() - t) }); }
+        catch (e: any) { out.push({ step, ok: false, detail: String(e?.message ?? e), ms: Math.round(performance.now() - t) }); }
+      };
+      await run('Internet on this device', async () => { if (!navigator.onLine) throw new Error('The device says it is offline'); return 'online'; });
+      await run('Server reachable', async () => {
+        const r = await fetch(`${url}/auth/v1/health`, { headers: { apikey: anonKey } });
+        return `HTTP ${r.status}${r.ok ? '' : ' (server answered with an error)'}`;
+      });
+      await run('Signed in', async () => {
+        const { data, error } = await sb.auth.getSession(); if (error) throw error;
+        if (!data.session) throw new Error('No session — sign out and sign in again');
+        const left = Math.round(((data.session.expires_at ?? 0) * 1000 - Date.now()) / 60000);
+        return left > 0 ? `session valid for ${left} min` : 'session expired (it should renew by itself)';
+      });
+      await run('Read from the database', async () => { const r = check(await sb.from('farms').select('id').eq('id', F()).maybeSingle()); return r ? 'ok' : 'farm not visible'; });
+      await run('Save to the database', async () => {
+        const me = await uid();
+        check(await from('device_sync_status').upsert({ device_id: 'connection-check-' + me, user_id: me, pending_count: 0, failed_count: 0, oldest_pending_at: null, last_sync_at: new Date().toISOString() }));
+        return 'ok';
+      });
+      await run('Photo storage', async () => {
+        const path = `${F()}/diagnostics/check-${Date.now()}.txt`;
+        const { error } = await sb.storage.from(BUCKET).upload(path, new Blob(['ok'], { type: 'text/plain' }), { upsert: true, contentType: 'text/plain' });
+        if (error) throw new Error(error.message);
+        return 'upload ok';
+      });
+      return out;
+    },
     async assistant(messages) {
       const { data, error } = await sb.functions.invoke('assistant', { body: { farm_id: F(), messages } });
       if (error) throw new Error(error.message); if (data?.error) throw new Error(data.error);

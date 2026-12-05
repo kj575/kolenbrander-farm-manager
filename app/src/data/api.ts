@@ -159,5 +159,7 @@ export interface Api {
   savePushSubscription(endpoint: string, p256dh: string, auth: string, userAgent: string): Promise<void>;
   sendTestPush(): Promise<number>;
   setPushConfig(url: string, secret: string, publicKey: string): Promise<void>;
+  /** Step-by-step check of the connection to the server (for support). */
+  connectionCheck(): Promise<{ step: string; ok: boolean; detail: string; ms: number }[]>;
   assistant(messages: unknown[]): Promise<{ content: any[]; stop_reason: string }>;
 }

@@ -486,6 +486,7 @@ export function createDemoApi(): Api {
     async savePushSubscription() { throw new PermanentError('Phone notifications need the live FM360 server.'); },
     async sendTestPush() { throw new PermanentError('Phone notifications need the live FM360 server.'); },
     async setPushConfig() { throw new PermanentError('Phone notifications need the live FM360 server.'); },
+    async connectionCheck() { return [{ step: 'Demo mode', ok: true, detail: 'no server — data stays in this browser', ms: 0 }]; },
     async assistant() { throw new PermanentError('The AI assistant needs the live FM360 server (Supabase "assistant" function and an Anthropic API key). It is not available in demo mode.'); },
   };
   return api;
