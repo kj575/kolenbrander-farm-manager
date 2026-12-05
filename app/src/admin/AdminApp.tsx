@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link, NavLink, Route, Routes } from 'react-router-dom';
-import { useApp } from '../App';
+import { APP_VERSION, useApp } from '../App';
 import type { DailyReport, Instruction, Problem, Rainfall, Session } from '../data/types';
 import { blocksOn, dailySeries, dayFigures, instructionOn, rainStats, sessionFigures, targetOn, trafficLight } from '../lib/calc';
 import { addDays, fmtDate, fmtDateLong, fmtDateTime, fmtNum, fmtTime, minutesToHM, PROBLEM_LABELS, saDate } from '../lib/format';
@@ -85,6 +85,7 @@ export function AdminRoutes() {
           <Route path="labour" element={<LabourCostPage />} />
           <Route path="assistant" element={<AssistantPage />} />
         </Routes>
+        <p className="small muted" style={{ textAlign: 'center', marginTop: 32 }}>FM360 version {APP_VERSION}</p>
       </main>
     </div>
   );

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom';
-import { useApp } from '../App';
+import { APP_VERSION, useApp } from '../App';
 import type { Instruction, InstructionAck, Problem, ProblemCategory, Rainfall, Session } from '../data/types';
 import { blocksOn, checkReadings, dayFigures, instructionOn, parseReading, sessionFigures } from '../lib/calc';
 import { addDays, fmtDate, fmtDateLong, fmtNum, fmtTime, minutesToHM, NO_IRRIGATION_LABELS, PROBLEM_LABELS, saDate, uuid } from '../lib/format';
@@ -76,6 +76,7 @@ export function OperatorRoutes() {
         <Route path="auger" element={<AugerScreen />} />
         <Route path="spray" element={<SprayRoute />} />
       </Routes>
+      <p className="small muted" style={{ textAlign: 'center', marginTop: 32 }}>FM360 version {APP_VERSION}</p>
     </div>
   );
 }
