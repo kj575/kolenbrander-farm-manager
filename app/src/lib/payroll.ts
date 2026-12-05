@@ -181,6 +181,7 @@ export function calculateEmployee(emp: EmployeeIn, termsAll: TermsIn[], attendan
     if (a.status === 'open' || !a.clock_out_at) issues.push(`Missing clock-out on ${a.work_date} — correct the attendance record (no wages are deducted automatically)`);
     if (a.flags?.includes('missing_photo')) warnings.push(`Attendance photo missing on ${a.work_date}`);
     if (a.flags?.includes('unusual_time')) warnings.push(`Unusual clock time on ${a.work_date}`);
+    if (a.flags?.includes('face_not_confirmed')) warnings.push(`Face not confirmed by the supervisor on ${a.work_date} — check the attendance photos`);
   }
   const abs = absences.filter((x) => x.employee_id === emp.id && x.date >= ps && x.date <= pe);
   for (const x of abs.filter((x) => x.status === 'pending')) issues.push(`${x.type.replace(/_/g, ' ')} on ${x.date} awaits management approval`);

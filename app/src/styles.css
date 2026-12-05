@@ -203,3 +203,9 @@ h1, h2, h3 { color: var(--charcoal); }
 .feel-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .feel-btn { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px; border: 2px solid; border-radius: 12px; background: #fff; text-align: left; font-size: 1rem; cursor: pointer; min-height: 64px; }
 .feel-btn small { font-size: .75rem; opacity: .85; }
+
+/* Face check at clock-in: profile photo next to the new photo */
+.face-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+.face-compare figure { margin: 0; }
+.face-compare img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 12px; display: block; background: #222; }
+.face-compare figcaption { text-align: center; font-size: .85rem; color: var(--muted); margin-top: 3px; }

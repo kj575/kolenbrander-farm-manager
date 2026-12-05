@@ -113,8 +113,11 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]): { data: T | 
  * (getUserMedia) so a saved gallery picture cannot be submitted. The
  * employee name, farm and capture time are stamped onto the image.
  */
-export function LiveCamera({ refPhoto, stampLines, onCapture, onCancel, allowNoCamera }: {
-  refPhoto?: string | null; stampLines: string[]; onCapture: (photo: Blob | null) => void; onCancel?: () => void; allowNoCamera?: boolean;
+export type FaceCheck = 'match' | 'not_matched' | 'no_reference';
+
+export function LiveCamera({ refPhoto, stampLines, onCapture, onCancel, allowNoCamera, faceCheck, personName }: {
+  refPhoto?: string | null; stampLines: string[]; onCapture: (photo: Blob | null, face?: FaceCheck) => void; onCancel?: () => void; allowNoCamera?: boolean;
+  faceCheck?: boolean; personName?: string;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const [stream, setStream] = useState<MediaStream | null>(null);
@@ -153,13 +156,35 @@ export function LiveCamera({ refPhoto, stampLines, onCapture, onCancel, allowNoC
 
   return (
     <div>
-      <div className="camera">
+      <div className="camera" style={shot && faceCheck && refPhoto ? { display: 'none' } : undefined}>
         {shot ? <img className="shot" src={shot.url} alt="captured" /> : <video ref={video} playsInline muted />}
         {refPhoto && <img className="ref" src={refPhoto} alt="registered" title="Registered photo for comparison" />}
         <div className="stamp">{stampLines.join(' · ')}</div>
       </div>
       {error && <div className="error">{error}</div>}
-      {shot ? (
+      {shot && faceCheck ? (
+        <div data-testid="face-check">
+          {refPhoto ? (
+            <div className="face-compare">
+              <figure><img src={refPhoto} alt="profile" /><figcaption>Profile photo</figcaption></figure>
+              <figure><img src={shot.url} alt="now" /><figcaption>Now</figcaption></figure>
+            </div>
+          ) : <div className="warn">No profile photo for {personName ?? 'this person'} yet, so there is nothing to compare with. Management can add one under Employees.</div>}
+          {refPhoto ? <>
+            <div className="step" style={{ textAlign: 'center' }}>Is this {personName ?? 'the same person'}?</div>
+            <button className="big-btn start" style={{ minHeight: 90, fontSize: '1.3rem' }} onClick={() => onCapture(shot.blob, 'match')}>✓ FACE MATCHES — SAVE</button>
+            <div className="op-tiles">
+              <button className="big-btn white" onClick={() => setShot(null)}>↺ Retake</button>
+              <button className="big-btn white" style={{ color: 'var(--red)' }} onClick={() => { if (confirm(`Save anyway? Management will see that the face was NOT confirmed as ${personName ?? 'this person'}.`)) onCapture(shot.blob, 'not_matched'); }}>✗ Doesn't match / not sure</button>
+            </div>
+          </> : (
+            <div className="op-tiles">
+              <button className="big-btn white" onClick={() => setShot(null)}>↺ Retake</button>
+              <button className="big-btn start" style={{ minHeight: 90, fontSize: '1.3rem' }} onClick={() => onCapture(shot.blob, 'no_reference')}>✓ SAVE</button>
+            </div>
+          )}
+        </div>
+      ) : shot ? (
         <div className="op-tiles">
           <button className="big-btn white" onClick={() => setShot(null)}>↺ Retake</button>
           <button className="big-btn start" style={{ minHeight: 90, fontSize: '1.3rem' }} onClick={() => onCapture(shot.blob)}>✓ SAVE</button>

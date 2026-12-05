@@ -133,6 +133,11 @@ export function createDemoApi(): Api {
   db.spray ??= { program: demoSprayProgram(), applications: [] };
   db.fert ??= { items: DEMO_FERT_PROGRAM, done: [] };
   db.config.settings.spray ??= { tank_litres: 1000 };
+  // demo profile photo for the first employee, so the "Face matches" check can be tried
+  if (db.hr.employees[0] && !db.hr.employees[0].photo_path) {
+    db.hr.employees[0].photo_path = 'demo/profile-e001.svg';
+    db.photos['demo/profile-e001.svg'] = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 120"><rect width="90" height="120" fill="#6b8f71"/><circle cx="45" cy="45" r="22" fill="#e9d3b5"/><rect x="18" y="74" width="54" height="46" rx="20" fill="#1e5631"/></svg>');
+  }
   if ((db.layoutV ?? 0) < 2) {   // real block layout (Mabili Irrigation design): area, trees, design flow, shift, field
     const L: Record<string, [number, number, number, number, string, string]> = {
       B01: [1.10, 335, 23049.6, 1, 'MAC816', '816'], B02: [0.96, 293, 19005.3, 2, 'MAC816', '816'], B03: [0.96, 293, 18348.5, 3, 'MAC816', '816'], B04: [0.96, 293, 18713.0, 4, 'A4MID', 'A4'],
@@ -371,14 +376,14 @@ export function createDemoApi(): Api {
         const open = db.hr.attendance.find((x) => x.employee_id === p.employee_id && x.status === 'open');
         if (open) throw new PermanentError(`${emp.first_name} ${emp.surname} is already clocked in. Clock out first.`);
         db.hr.attendance.push({ id: p.id, employee_id: p.employee_id!, work_date: saDate(new Date(p.at)), clock_in_at: p.at, clock_in_received_at: new Date().toISOString(), clock_in_photo_path: p.photo_path ?? null,
-          clock_in_by: db.currentUser, clock_out_at: null, clock_out_photo_path: null, unpaid_break_minutes: emp.unpaid_break_minutes, paid_break_minutes: 0, comments: null, status: 'open', flags: p.photo_path ? [] : ['missing_photo'] });
+          clock_in_by: db.currentUser, clock_out_at: null, clock_out_photo_path: null, unpaid_break_minutes: emp.unpaid_break_minutes, paid_break_minutes: 0, comments: null, status: 'open', flags: [...(p.photo_path ? [] : ['missing_photo']), ...(p.face_check === 'not_matched' ? ['face_not_confirmed'] : p.face_check === 'no_reference' ? ['no_profile_photo'] : [])] });
       } else {
         if (!ex) throw new PermanentError('Clock-in record not found');
         if (ex.status !== 'open') return;
         if (p.at <= ex.clock_in_at) throw new PermanentError('Clock-out must be after clock-in');
         Object.assign(ex, { clock_out_at: p.at, clock_out_received_at: new Date().toISOString(), clock_out_photo_path: p.photo_path ?? null, clock_out_by: db.currentUser,
           unpaid_break_minutes: p.unpaid_break_minutes ?? ex.unpaid_break_minutes, paid_break_minutes: p.paid_break_minutes ?? 0, comments: p.comments ?? ex.comments, status: 'closed',
-          flags: p.photo_path ? ex.flags : [...new Set([...ex.flags, 'missing_photo'])] });
+          flags: [...new Set([...ex.flags, ...(p.photo_path ? [] : ['missing_photo']), ...(p.face_check === 'not_matched' ? ['face_not_confirmed'] : [])])] });
       }
       save();
     },

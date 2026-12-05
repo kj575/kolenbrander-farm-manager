@@ -10,7 +10,7 @@ import { blocksOn } from '../lib/calc';
 import { fmtDateLong, fmtTime, saDate, uuid, minutesToHM } from '../lib/format';
 import { isoDow } from '../lib/payroll';
 import { cached, cacheGet, cacheSet, deviceId, enqueue, localPhoto, savePhoto } from '../offline/outbox';
-import { LiveCamera, PhotoCapture, Stepper } from '../components/common';
+import { LiveCamera, PhotoCapture, Stepper, type FaceCheck } from '../components/common';
 
 const LOCAL_ATT = 'local-attendance';
 const LOCAL_EXC = 'local-exceptions';
@@ -117,7 +117,8 @@ export function AttendanceScreen() {
 
   const current = capture ? employees.find((e) => e.id === capture.queue[capture.index]) : null;
 
-  const save = async (photo: Blob | null) => {
+  const save = async (photo: Blob | null, face?: FaceCheck) => {
+    const faceFlags = face === 'not_matched' ? ['face_not_confirmed'] : face === 'no_reference' ? ['no_profile_photo'] : [];
     if (!capture || !current) return;
     const now = new Date().toISOString();
     try {
@@ -126,16 +127,16 @@ export function AttendanceScreen() {
         const id = uuid();
         const path = photo ? `${api.farmId()}/attendance/${today}/${id}-in.jpg` : null;
         if (photo && path) await savePhoto(path, photo);
-        await enqueue({ kind: 'attendance', label: `Clock in ${empName(current)}`, payload: { action: 'clock_in', id, farm_id: api.farmId(), employee_id: current.id, at: now, photo_path: path, device_id: deviceId() } });
+        await enqueue({ kind: 'attendance', label: `Clock in ${empName(current)}`, payload: { action: 'clock_in', id, farm_id: api.farmId(), employee_id: current.id, at: now, photo_path: path, device_id: deviceId(), face_check: photo ? face : undefined } });
         await rememberAtt({ id, employee_id: current.id, work_date: today, clock_in_at: now, clock_in_photo_path: path, clock_out_at: null, clock_out_photo_path: null,
-          unpaid_break_minutes: current.unpaid_break_minutes, paid_break_minutes: 0, comments: null, status: 'open', flags: path ? [] : ['missing_photo'] });
+          unpaid_break_minutes: current.unpaid_break_minutes, paid_break_minutes: 0, comments: null, status: 'open', flags: [...(path ? [] : ['missing_photo']), ...faceFlags] });
       } else {
         const open = openOf(current.id); if (!open) throw new Error(`${empName(current)} is not clocked in.`);
         const path = photo ? `${api.farmId()}/attendance/${today}/${open.id}-out.jpg` : null;
         if (photo && path) await savePhoto(path, photo);
         const brk = breakMin ?? current.unpaid_break_minutes;
-        await enqueue({ kind: 'attendance', label: `Clock out ${empName(current)}`, payload: { action: 'clock_out', id: open.id, at: now, photo_path: path, unpaid_break_minutes: brk, device_id: deviceId() } });
-        await rememberAtt({ ...open, clock_out_at: now, clock_out_photo_path: path, unpaid_break_minutes: brk, status: 'closed' });
+        await enqueue({ kind: 'attendance', label: `Clock out ${empName(current)}`, payload: { action: 'clock_out', id: open.id, at: now, photo_path: path, unpaid_break_minutes: brk, device_id: deviceId(), face_check: photo ? face : undefined } });
+        await rememberAtt({ ...open, clock_out_at: now, clock_out_photo_path: path, unpaid_break_minutes: brk, status: 'closed', flags: [...new Set([...open.flags, ...(face === 'not_matched' ? faceFlags : [])])] });
       }
       setMsg(`✓ ${empName(current)} clocked ${capture.mode} at ${fmtTime(now)}`);
       const next = capture.index + 1;
@@ -189,11 +190,11 @@ export function AttendanceScreen() {
   );
 }
 
-function CaptureWithRef({ employee, stamp, onCapture, onSkip }: { employee: Employee; stamp: string[]; onCapture: (b: Blob | null) => void; onSkip?: () => void }) {
+function CaptureWithRef({ employee, stamp, onCapture, onSkip }: { employee: Employee; stamp: string[]; onCapture: (b: Blob | null, face?: FaceCheck) => void; onSkip?: () => void }) {
   const ref = usePhotoUrl(employee.photo_path);
   return (
     <>
-      <LiveCamera key={employee.id} refPhoto={ref} stampLines={stamp} onCapture={onCapture} allowNoCamera />
+      <LiveCamera key={employee.id} refPhoto={ref} stampLines={stamp} onCapture={onCapture} allowNoCamera faceCheck personName={empName(employee)} />
       {onSkip && <button className="btn secondary" style={{ width: '100%' }} onClick={onSkip}>Skip {employee.first_name} for now →</button>}
     </>
   );
@@ -214,7 +215,7 @@ function EmployeeRow({ e, scheduled, sessions, exceptions, onTap }: { e: Employe
     <div className={`emp-row ${cls}`} onClick={onTap} role="button">
       {photo ? <img className="avatar" src={photo} alt="" /> : <div className="avatar">{initials(e)}</div>}
       <div className="who"><b>{empName(e)}</b><span className="small muted">{({ permanent: 'Permanent employee', casual: 'Casual worker', seasonal: 'Seasonal worker', fixed_term: 'Fixed-term employee', contractor: 'Contractor' } as any)[e.classification]}</span>
-        <div className="state">{state}{last?.flags.includes('missing_photo') && <span className="badge orange" style={{ marginLeft: 6 }}>no photo</span>}</div></div>
+        <div className="state">{state}{last?.flags.includes('missing_photo') && <span className="badge orange" style={{ marginLeft: 6 }}>no photo</span>}{last?.flags.includes('face_not_confirmed') && <span className="badge red" style={{ marginLeft: 6 }}>face not confirmed</span>}</div></div>
       <span style={{ fontSize: '1.4rem', color: 'var(--muted)' }}>›</span>
     </div>
   );

@@ -24,6 +24,10 @@ At the top right you see:
 5. If someone is not at work, tap their name → **Absent / leave / late / early** →
    choose the reason (sick, leave, absent …) → **SAVE**. Take a photo of a doctor's note if there is one.
 
+**Face check:** after each photo you see the person's **profile photo next to the new photo**. If it is the same
+person, tap **✓ FACE MATCHES — SAVE**. If it is not, or you are not sure, tap **Retake**, or **✗ Doesn't match / not sure**
+(the record is saved but management is told). If someone has no profile photo yet, just tap **✓ SAVE**.
+
 ## During the day — tasks
 Press **Daily tasks**, choose the work (irrigation, weeding, harvesting …), the block if needed,
 tick the workers, and press **SAVE TASK**.

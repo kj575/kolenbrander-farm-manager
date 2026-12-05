@@ -326,5 +326,30 @@ do $$ declare l push_log; begin
   assert l.delivered_via = 'pg_net not available', 'would be sent through pg_net on Supabase';
   assert (select count(*) from private.push_config) = 1;
 end $$;
--- morning job: today already has a decision and a soil check (earlier tests), so nothing to remind
-do $$ begin assert fm360_morning_push() = 0, 'no reminders when approval and soil check are done'; end $$;
+-- morning job: reminds management when today's program is not approved yet (and not when it is)
+do $$ declare d date := (now() at time zone 'Africa/Johannesburg')::date; begin
+  perform fm360_morning_push();
+  if exists (select 1 from irrigation_decisions where decision_date = d) then
+    assert not exists (select 1 from push_log where kind = 'morning_approval'), 'no approval reminder once approved';
+  else
+    assert exists (select 1 from push_log where kind = 'morning_approval' and recipients = 1), 'approval reminder to the owner''s phone';
+  end if;
+end $$;
+
+-- FACE CHECK (migration 9)
+set role authenticated;
+set request.jwt.claim.sub = 'b0000000-0000-0000-0000-000000000002';   -- Levy
+select submit_attendance(jsonb_build_object('action','clock_in','id','99999999-0000-0000-0000-00000000f0ce','farm_id','0f360000-0000-4000-8000-00000000f001',
+  'employee_id', (select id from employees where status = 'active' and not exists (select 1 from attendance_sessions s where s.employee_id = employees.id and s.status = 'open') order by employee_no limit 1),
+  'at', now() - interval '1 hour', 'photo_path', 'x/in.jpg', 'face_check', 'not_matched'));
+select submit_attendance(jsonb_build_object('action','clock_out','id','99999999-0000-0000-0000-00000000f0ce','at', now() - interval '5 minutes', 'photo_path', 'x/out.jpg', 'face_check', 'match'));
+reset role;
+do $$ declare s attendance_sessions; begin
+  select * into s from attendance_sessions where id = '99999999-0000-0000-0000-00000000f0ce';
+  assert s.clock_in_face_check = 'not_matched' and s.clock_out_face_check = 'match', 'face checks stored';
+  assert 'face_not_confirmed' = any(s.flags), 'face not confirmed is flagged for management';
+end $$;
+set role authenticated;
+set request.jwt.claim.sub = 'b0000000-0000-0000-0000-000000000002';
+select pg_temp.expect_error($$select submit_attendance(jsonb_build_object('action','clock_in','id',gen_random_uuid(),'farm_id','0f360000-0000-4000-8000-00000000f001','employee_id',gen_random_uuid(),'at',now(),'face_check','maybe'))$$, 'Invalid face check');
+reset role;

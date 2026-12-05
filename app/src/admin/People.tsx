@@ -73,7 +73,7 @@ export function PeopleDashboard() {
             if (!s.length) return <tr key={e.id} className="missing"><td>{empName(e)}</td><td colSpan={5}>{x ? `${EXCEPTION_LABELS[x.type]} (${x.status})` : 'Not clocked in'}</td></tr>;
             return s.map((a) => <tr key={a.id}><td>{empName(e)}</td><td>{fmtTime(a.clock_in_at)}</td><td>{a.clock_out_at ? fmtTime(a.clock_out_at) : <span className="badge green">in</span>}</td>
               <td className="num">{a.clock_out_at ? minutesToHM(workedMinutes(a)) : '—'}</td><td><div className="row"><Photo path={a.clock_in_photo_path} /><Photo path={a.clock_out_photo_path} /></div></td>
-              <td>{a.flags.map((f) => <span key={f} className="badge orange">{f.replace('_', ' ')}</span>)}</td></tr>);
+              <td>{a.flags.map((f) => <span key={f} className={'badge ' + (f === 'face_not_confirmed' ? 'red' : 'orange')}>{f.replace(/_/g, ' ')}</span>)}</td></tr>);
           })}</tbody></table></div>
       </div>
       <div className="row">
@@ -374,7 +374,7 @@ export function AttendancePage() {
           <td>{fmtDate(a.work_date)}</td><td>{empName(emp(a.employee_id))}</td><td>{fmtTime(a.clock_in_at)}</td><td>{a.clock_out_at ? fmtTime(a.clock_out_at) : <span className="badge orange">open</span>}</td>
           <td className="num">{minutesToHM(workedMinutes(a))}</td><td className="small muted">{fmtTime(a.clock_in_at)} / {fmtTime(a.clock_in_received_at)}</td>
           <td><div className="row"><Photo path={a.clock_in_photo_path} /><Photo path={a.clock_out_photo_path} /></div></td>
-          <td>{a.flags.map((f) => <span key={f} className="badge orange">{f.replace('_', ' ')}</span>)}</td>
+          <td>{a.flags.map((f) => <span key={f} className={'badge ' + (f === 'face_not_confirmed' ? 'red' : 'orange')}>{f.replace(/_/g, ' ')}</span>)}</td>
           <td>{isMgr && <button className="btn ghost small" onClick={() => setFix({ session: a, employee_id: a.employee_id })}>Correct</button>}</td></tr>)}</tbody>
       </table></div></div>
       <div className="card"><h3>Correction history</h3>{d.data.corr.filter((c) => c.status !== 'pending').slice(0, 30).map((c) => <div key={c.id} className="small">{fmtDateTime(c.requested_at)} · {empName(emp(c.employee_id))} · <b>{c.status}</b> — {c.reason}</div>)}</div>

@@ -15,6 +15,7 @@ export interface SessionPayload {
 export interface AttendancePayload {
   action: 'clock_in' | 'clock_out'; id: string; farm_id?: string; employee_id?: string; at: string; photo_path?: string | null;
   unpaid_break_minutes?: number; paid_break_minutes?: number; comments?: string | null; device_id?: string; lat?: number | null; lng?: number | null;
+  face_check?: 'match' | 'not_matched' | 'no_reference';
 }
 export interface ReportPayload {
   id: string; farm_id?: string; farm_date: string; no_irrigation?: boolean; no_irrigation_reason?: string | null;
