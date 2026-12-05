@@ -358,7 +358,8 @@ export function createDemoApi(): Api {
     async getConfidential(id) { requireAdmin(); return delay(db.hr.confidential.find((c) => c.employee_id === id) ?? null); },
     async saveConfidential(c) { requireAdmin(); const i = db.hr.confidential.findIndex((x) => x.employee_id === c.employee_id); if (i >= 0) db.hr.confidential[i] = c; else db.hr.confidential.push(c); save(); },
     async listTerms() { return isAdmin() ? delay(db.hr.terms) : []; },
-    async addTerms(t) { requireAdmin(); db.hr.terms.push({ ...t, id: uuid() }); save(); },
+    async addTerms(t) { requireAdmin(); const i = db.hr.terms.findIndex((x) => x.employee_id === t.employee_id && x.effective_from === t.effective_from);
+      if (i >= 0) db.hr.terms[i] = { ...t, id: db.hr.terms[i].id }; else db.hr.terms.push({ ...t, id: uuid() }); save(); },
     async listAttendance(a, b) { return delay(db.hr.attendance.filter((x) => x.work_date >= a && x.work_date <= b)); },
     async submitAttendance(p) {
       if (!me()) throw new Error('Not signed in');

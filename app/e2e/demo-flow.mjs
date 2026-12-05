@@ -294,6 +294,10 @@ await page.click('text=Save pay terms');
 await page.waitForSelector('td:has-text("30.23")', { timeout: 8000 }).catch(() => {});
 await page.screenshot({ path: `${out}/admin-pay-terms.png`, fullPage: true });
 ok(await page.isVisible('td:has-text("30.23")') || await page.isVisible('td:has-text("30,23")'), 'hourly rate typed as "30,23" is saved');
+await page.fill('label:has-text("Hourly rate") input', '31,50');
+await page.click('text=Save correction');
+await page.waitForSelector('td:has-text("31.50")', { timeout: 8000 }).catch(() => {});
+ok(await page.isVisible('td:has-text("31.50")') && !(await page.isVisible('td:has-text("30.23")')), 'same-day change corrects the pay terms instead of failing');
 
 // ---- Date of birth: from the ID number, typed, or Day · Month · Year lists ----
 await page.click('button:has-text("ID, tax & bank")');

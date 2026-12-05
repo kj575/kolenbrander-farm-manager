@@ -1,7 +1,7 @@
 // =====================================================================
 // FM360 · People: HR dashboard, employee register, attendance, leave
 // =====================================================================
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useApp } from '../App';
 import type { AttendanceSession, Employee, EmployeeConfidential, EmployeeTerms, LeaveRequest } from '../data/types';
@@ -195,6 +195,17 @@ function TermsTab({ employee, canEdit }: { employee: Employee; canEdit: boolean 
   const [txt, setTxt] = useState({ rate: '', hours: '45', leave: '15' });
   const [item, setItem] = useState({ kind: 'allowance', description: '', amount: '', taxable: true, item_date: saDate(), recurring: false, consent_reference: '' });
   const [err, setErr] = useState<string | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
+  const [filled, setFilled] = useState(false);
+  const touched = useRef(false);
+  useEffect(() => {   // start from the current pay terms, so a change or correction only needs the field that changes
+    if (filled || !terms.data) return; setFilled(true);
+    if (!cur || touched.current) return;   // never overwrite what the user already typed
+    setT({ ...cur, effective_from: saDate() });
+    setTxt({ rate: String(cur.pay_basis === 'hourly' ? cur.hourly_rate : cur.pay_basis === 'daily' ? cur.daily_rate : cur.monthly_salary).replace('.', ','),
+      hours: String(cur.ordinary_hours_per_week).replace('.', ','), leave: String(cur.annual_leave_days).replace('.', ',') });
+  }, [terms.data]);
+  const sameDay = terms.data?.find((x) => x.effective_from === t.effective_from);
   const nmw = rules.data?.filter((r) => r.key === 'minimum_wage' && r.effective_from <= t.effective_from).sort((a, b) => b.effective_from.localeCompare(a.effective_from))[0]?.value.hourly;
   const rate = parseAmount(txt.rate); const hoursWk = parseAmount(txt.hours);
   const eff = rate === null ? null : t.pay_basis === 'hourly' ? rate : t.pay_basis === 'daily' ? rate / (employee.normal_hours_per_day || 9) : rate / 4.33 / (hoursWk || 45);
@@ -208,14 +219,14 @@ function TermsTab({ employee, canEdit }: { employee: Employee; canEdit: boolean 
         {!cur && <div className="warn">No pay terms yet — this employee cannot be included in payroll.</div>}
       </div>
       {canEdit && (
-        <div className="card"><h3>{cur ? 'Increase / change pay from a date' : 'Set pay terms'}</h3>
-          <p className="small muted">Earlier pay stays in history; completed payroll is never recalculated.</p>
+        <div className="card"><h3>{sameDay ? `Correct the pay terms from ${fmtDate(t.effective_from)}` : cur ? 'Increase / change pay from a date' : 'Set pay terms'}</h3>
+          <p className="small muted">{sameDay ? 'Pay terms already start on this date — saving corrects them (the change is kept in the audit trail).' : 'Earlier pay stays in history; completed payroll is never recalculated.'}</p>
           <div className="grid">
             <label className="field"><span>Effective from</span><input type="date" value={t.effective_from} onChange={(ev) => setT({ ...t, effective_from: ev.target.value })} /></label>
-            <label className="field"><span>Pay basis</span><select value={t.pay_basis} onChange={(ev) => setT({ ...t, pay_basis: ev.target.value as any })}><option value="hourly">Hourly</option><option value="daily">Daily</option><option value="monthly">Fixed monthly salary</option></select></label>
+            <label className="field"><span>Pay basis</span><select value={t.pay_basis} onChange={(ev) => { touched.current = true; setT({ ...t, pay_basis: ev.target.value as any }); }}><option value="hourly">Hourly</option><option value="daily">Daily</option><option value="monthly">Fixed monthly salary</option></select></label>
             <label className="field"><span>Paid</span><select value={t.pay_frequency} onChange={(ev) => setT({ ...t, pay_frequency: ev.target.value as any })}><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="fortnightly">Fortnightly</option><option value="monthly">Monthly</option></select></label>
             <label className="field"><span>{t.pay_basis === 'hourly' ? 'Hourly rate (R)' : t.pay_basis === 'daily' ? 'Daily rate (R)' : 'Monthly salary (R)'}</span>
-              <input type="text" inputMode="decimal" placeholder={t.pay_basis === 'hourly' ? 'e.g. 30,23' : t.pay_basis === 'daily' ? 'e.g. 272,07' : 'e.g. 5 500'} value={txt.rate} onChange={(ev) => setTxt({ ...txt, rate: ev.target.value })} /></label>
+              <input type="text" inputMode="decimal" placeholder={t.pay_basis === 'hourly' ? 'e.g. 30,23' : t.pay_basis === 'daily' ? 'e.g. 272,07' : 'e.g. 5 500'} value={txt.rate} onChange={(ev) => { touched.current = true; setTxt({ ...txt, rate: ev.target.value }); }} /></label>
             <label className="field"><span>Ordinary hours per week</span><input type="text" inputMode="decimal" value={txt.hours} onChange={(ev) => setTxt({ ...txt, hours: ev.target.value })} /></label>
             <label className="field"><span>Annual leave (working days / cycle)</span><input type="text" inputMode="decimal" value={txt.leave} onChange={(ev) => setTxt({ ...txt, leave: ev.target.value })} /></label>
           </div>
@@ -223,18 +234,21 @@ function TermsTab({ employee, canEdit }: { employee: Employee; canEdit: boolean 
             <label className="small"><input type="checkbox" checked={t.paye_applicable} onChange={(ev) => setT({ ...t, paye_applicable: ev.target.checked })} /> PAYE applies</label>
             {!t.uif_applicable && <input placeholder="Reason UIF does not apply (required)" value={t.exemption_reason ?? ''} onChange={(ev) => setT({ ...t, exemption_reason: ev.target.value })} style={{ flex: 1 }} />}</div>
           {nmw && eff !== null && eff < nmw && <div className="error">Effective rate R{eff.toFixed(2)}/h is below the national minimum wage of R{nmw.toFixed(2)}/h.</div>}
-          {err && <div className="error">{err}</div>}
+          {!t.uif_applicable && <div className="small muted">UIF applies to every employee who works more than 24 hours a month — also when paid in cash. Only leave it off for someone working 24 hours a month or less (or another legal exemption).</div>}
+          {err && <div className="error">{err}</div>}{saved && <div className="ok">{saved}</div>}
           <button className="btn mt" onClick={async () => {
-            setErr(null);
+            setErr(null); setSaved(null);
             const leave = parseAmount(txt.leave);
             if (rate === null || rate <= 0) return setErr(`Enter the ${t.pay_basis === 'hourly' ? 'hourly rate' : t.pay_basis === 'daily' ? 'daily rate' : 'monthly salary'} (for example 30,23).`);
             if (hoursWk === null || hoursWk <= 0 || hoursWk > 60) return setErr('Enter the ordinary hours per week (for example 45).');
             if (leave === null || leave < 0) return setErr('Enter the annual leave days (for example 15).');
             if (!t.uif_applicable && !t.exemption_reason?.trim()) return setErr('Give the reason UIF does not apply.');
+            if (t.pay_basis === 'monthly' && rate < 1000) return setErr(`R${rate} is not a monthly salary. For an hourly rate, choose Pay basis: Hourly.`);
+            if (nmw && eff !== null && eff < nmw && !confirm(`R${eff.toFixed(2)} per hour is below the national minimum wage of R${nmw.toFixed(2)}. Save anyway?`)) return;
             const row: EmployeeTerms = { ...t, hourly_rate: t.pay_basis === 'hourly' ? rate : null, daily_rate: t.pay_basis === 'daily' ? rate : null,
               monthly_salary: t.pay_basis === 'monthly' ? rate : null, ordinary_hours_per_week: hoursWk, annual_leave_days: leave };
-            try { await api.addTerms(row); terms.reload(); setTxt({ ...txt, rate: '' }); } catch (x: any) { setErr(x.message); }
-          }}>Save pay terms</button>
+            try { await api.addTerms(row); terms.reload(); setSaved(sameDay ? 'Pay terms corrected.' : 'Pay terms saved.'); } catch (x: any) { setErr(x.message); }
+          }}>{sameDay ? 'Save correction' : 'Save pay terms'}</button>
         </div>
       )}
       <div className="card"><h3>Allowances, bonuses, advances & deductions</h3>

@@ -236,7 +236,10 @@ export function createSupabaseApi(url: string, anonKey: string): Api {
     async getConfidential(id) { return ((check(await sb.rpc('get_employee_confidential', { p_employee: id, p_purpose: 'view employee record' })) as any[]) ?? [])[0] ?? null; },
     async saveConfidential(c) { check(await from('employee_confidential').upsert(c, { onConflict: 'employee_id' })); },
     async listTerms() { return num(check(await from('employee_terms').select().order('effective_from')) as any[], ['hourly_rate', 'daily_rate', 'monthly_salary', 'ordinary_hours_per_week', 'annual_leave_days']); },
-    async addTerms(t) { check(await from('employee_terms').insert({ ...t, created_by: await uid() })); },
+    async addTerms(t) {   // one set of terms per start date: saving the same date again corrects it (audited)
+      const { id: _id, ...row } = t as any;
+      check(await from('employee_terms').upsert({ ...row, created_by: await uid() }, { onConflict: 'employee_id,effective_from' }));
+    },
     async listAttendance(a, b) { return all('attendance_sessions', (q) => q.gte('work_date', a).lte('work_date', b).order('clock_in_at')); },
     async submitAttendance(p) { check(await sb.rpc('submit_attendance', { p: { ...p, farm_id: p.farm_id ?? farm } })); },
     async correctAttendance(s, e, ch, reason) { check(await sb.rpc('correct_attendance', { p_session: s, p_employee: e, p_changes: ch, p_reason: reason })); },
