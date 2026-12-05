@@ -7,7 +7,7 @@ import { OperatorRoutes } from './operator/OperatorApp';
 import { AdminRoutes } from './admin/AdminApp';
 import { Login } from './Login';
 
-export const APP_VERSION = '2.1.0';
+export const APP_VERSION = '2.2.0';
 
 /** Rejects if a step takes too long, so a network/auth problem shows a message instead of endless 'Loading…'. */
 function withTimeout<T>(p: Promise<T>, step: string, ms = 20000): Promise<T> {
