@@ -7,6 +7,7 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
+      injectRegister: false,   // registered in main.tsx (with update checks)
       includeAssets: ['icon.svg', 'apple-touch-icon.png'],
       manifest: {
         name: 'FM360 – Farm Manager 360',
