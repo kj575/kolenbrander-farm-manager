@@ -294,5 +294,16 @@ await page.click('text=Save pay terms');
 await page.waitForSelector('td:has-text("30.23")', { timeout: 8000 }).catch(() => {});
 await page.screenshot({ path: `${out}/admin-pay-terms.png`, fullPage: true });
 ok(await page.isVisible('td:has-text("30.23")') || await page.isVisible('td:has-text("30,23")'), 'hourly rate typed as "30,23" is saved');
+
+// ---- Date of birth: from the ID number, typed, or Day · Month · Year lists ----
+await page.click('button:has-text("ID, tax & bank")');
+await page.fill('label:has-text("ID number") input', '8309236702087');
+await page.waitForFunction(() => document.querySelector('input[aria-label^="Date of birth"]')?.value === '23/09/1983', null, { timeout: 5000 }).catch(() => {});
+ok(await page.inputValue('input[aria-label^="Date of birth"]') === '23/09/1983', 'date of birth filled in from the ID number');
+await page.fill('input[aria-label^="Date of birth"]', '05/03/1990');
+ok(await page.inputValue('select[aria-label="Date of birth (for tax rebates) month"]') === '3', 'typed date sets the Day · Month · Year lists');
+await page.selectOption('select[aria-label="Date of birth (for tax rebates) year"]', '1991');
+ok(await page.inputValue('input[aria-label^="Date of birth"]') === '05/03/1991', 'choosing the year from the list updates the date');
+await page.screenshot({ path: `${out}/admin-date-of-birth.png`, fullPage: true });
 await browser.close();
 console.log('ALL E2E CHECKS PASSED');

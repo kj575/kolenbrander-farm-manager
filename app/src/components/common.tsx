@@ -177,3 +177,66 @@ export function LiveCamera({ refPhoto, stampLines, onCapture, onCancel, allowNoC
     </div>
   );
 }
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const pad = (n: number) => String(n).padStart(2, '0');
+const daysIn = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+
+/** Reads "23/09/1983", "23-9-1983", "23 9 1983", "1983-09-23" or "23091983" → "1983-09-23" (null if not a real date). */
+export function parseTypedDate(s: string): string | null {
+  const t = s.trim();
+  let d: number, m: number, y: number;
+  let x = t.match(/^(\d{4})[-/. ](\d{1,2})[-/. ](\d{1,2})$/);
+  if (x) { y = +x[1]; m = +x[2]; d = +x[3]; }
+  else if ((x = t.match(/^(\d{1,2})[-/. ](\d{1,2})[-/. ](\d{4})$/))) { d = +x[1]; m = +x[2]; y = +x[3]; }
+  else if ((x = t.match(/^(\d{2})(\d{2})(\d{4})$/))) { d = +x[1]; m = +x[2]; y = +x[3]; }
+  else return null;
+  if (m < 1 || m > 12 || d < 1 || d > daysIn(y, m) || y < 1900 || y > 2100) return null;
+  return `${y}-${pad(m)}-${pad(d)}`;
+}
+
+/** Date you can type (DD/MM/YYYY) or pick with Day · Month · Year scroll lists. Value is ISO yyyy-mm-dd or null. */
+export function DateField({ label, value, onChange, disabled, fromYear = 1940, toYear = new Date().getFullYear() + 5 }: {
+  label: string; value: string | null | undefined; onChange: (iso: string | null) => void; disabled?: boolean; fromYear?: number; toYear?: number;
+}) {
+  const [y, m, d] = value ? value.split('-').map(Number) : [0, 0, 0];
+  const shown = value ? `${pad(d)}/${pad(m)}/${y}` : '';
+  const [text, setText] = useState(shown);
+  const [bad, setBad] = useState(false);
+  useEffect(() => { setText(shown); setBad(false); }, [shown]);
+  const [py, setPy] = useState(y || 0); const [pm, setPm] = useState(m || 0); const [pd, setPd] = useState(d || 0);
+  useEffect(() => { setPy(y || 0); setPm(m || 0); setPd(d || 0); }, [value]);
+  const pick = (ny: number, nm: number, nd: number) => {
+    setPy(ny); setPm(nm); setPd(nd);
+    if (ny && nm && nd) onChange(`${ny}-${pad(nm)}-${pad(Math.min(nd, daysIn(ny, nm)))}`);
+  };
+  const years = []; for (let i = toYear; i >= fromYear; i--) years.push(i);
+  return (
+    <div className="field">
+      <span>{label}</span>
+      <input type="text" disabled={disabled} inputMode="numeric" placeholder="DD/MM/YYYY" value={text} aria-label={`${label} (type DD/MM/YYYY)`}
+        onChange={(e) => { const v = e.target.value; setText(v); const iso = parseTypedDate(v); setBad(!!v.trim() && !iso); if (iso) onChange(iso); else if (!v.trim()) onChange(null); }}
+        onBlur={() => { if (bad) setText(shown); setBad(false); }} />
+      {bad && <span className="small" style={{ color: 'var(--red)' }}>Type the date as day/month/year, e.g. 23/09/1983</span>}
+      <div className="row" style={{ gap: 6, marginTop: 4, flexWrap: 'nowrap' }}>
+        <select disabled={disabled} aria-label={`${label} day`} value={pd || ''} onChange={(e) => pick(py, pm, Number(e.target.value))} style={{ flex: '0 0 25%' }}>
+          <option value="">Day</option>{Array.from({ length: pm && py ? daysIn(py, pm) : 31 }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}
+        </select>
+        <select disabled={disabled} aria-label={`${label} month`} value={pm || ''} onChange={(e) => pick(py, Number(e.target.value), pd)} style={{ flex: 1 }}>
+          <option value="">Month</option>{MONTHS.map((n, i) => <option key={n} value={i + 1}>{n}</option>)}
+        </select>
+        <select disabled={disabled} aria-label={`${label} year`} value={py || ''} onChange={(e) => pick(Number(e.target.value), pm, pd)} style={{ flex: '0 0 30%' }}>
+          <option value="">Year</option>{years.map((n) => <option key={n} value={n}>{n}</option>)}
+        </select>
+      </div>
+    </div>
+  );
+}
+
+/** Date of birth from a South African ID number (YYMMDD…), or null. */
+export function dobFromSaId(id: string | null | undefined): string | null {
+  const t = (id ?? '').replace(/\s/g, '');
+  if (!/^\d{13}$/.test(t)) return null;
+  const yy = +t.slice(0, 2); const nowYY = new Date().getFullYear() % 100;
+  return parseTypedDate(`${t.slice(4, 6)}/${t.slice(2, 4)}/${yy > nowYY ? 1900 + yy : 2000 + yy}`);
+}

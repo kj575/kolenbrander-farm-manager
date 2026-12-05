@@ -9,7 +9,7 @@ import { addDays, fmtDate, fmtDateTime, fmtNum, fmtTime, minutesToHM, parseAmoun
 import { isoDow, periodFor, saPublicHolidays } from '../lib/payroll';
 import { leaveBalances, leaveDays } from '../lib/leave';
 import { loadPayrollInputs, runPayroll } from '../lib/payrollData';
-import { Kpi, Modal, Photo, compressPhoto, useAsync } from '../components/common';
+import { DateField, Kpi, Modal, Photo, compressPhoto, dobFromSaId, useAsync } from '../components/common';
 import { EXCEPTION_LABELS, empName, workedMinutes } from '../operator/Attendance';
 
 const CLASS_LABEL: Record<string, string> = { permanent: 'Permanent', casual: 'Casual', seasonal: 'Seasonal', fixed_term: 'Fixed-term', contractor: 'Contractor' };
@@ -149,7 +149,8 @@ function EmployeeEditor({ e: initial, isNew, onClose }: { e: Employee; isNew: bo
               {f('employee_no', 'Employee number')}{f('first_name', 'First name')}{f('surname', 'Surname')}{f('known_as', 'Known as')}{f('job_title', 'Job description')}
               <label className="field"><span>Employment type</span><select disabled={!canEdit} value={e.classification} onChange={(ev) => set('classification', ev.target.value)}>{Object.entries(CLASS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
               <label className="field"><span>Status</span><select disabled={!canEdit} value={e.status} onChange={(ev) => set('status', ev.target.value)}><option value="active">Active</option><option value="suspended">Suspended</option><option value="terminated">Terminated</option></select></label>
-              {f('start_date', 'Employment start date', 'date')}{f('end_date', 'End date (fixed-term / termination)', 'date')}
+              <DateField label="Employment start date" disabled={!canEdit} value={e.start_date} fromYear={1980} onChange={(d) => set('start_date', d)} />
+              <DateField label="End date (fixed-term / termination)" disabled={!canEdit} value={e.end_date} fromYear={1980} onChange={(d) => set('end_date', d)} />
               {f('contact_phone', 'Contact number')}{f('emergency_contact_name', 'Emergency contact')}{f('emergency_contact_phone', 'Emergency contact number')}
               {f('normal_hours_per_day', 'Normal working hours per day', 'number')}{f('unpaid_break_minutes', 'Unpaid meal break (minutes)', 'number')}
             </div>
@@ -214,9 +215,9 @@ function TermsTab({ employee, canEdit }: { employee: Employee; canEdit: boolean 
             <label className="field"><span>Pay basis</span><select value={t.pay_basis} onChange={(ev) => setT({ ...t, pay_basis: ev.target.value as any })}><option value="hourly">Hourly</option><option value="daily">Daily</option><option value="monthly">Fixed monthly salary</option></select></label>
             <label className="field"><span>Paid</span><select value={t.pay_frequency} onChange={(ev) => setT({ ...t, pay_frequency: ev.target.value as any })}><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="fortnightly">Fortnightly</option><option value="monthly">Monthly</option></select></label>
             <label className="field"><span>{t.pay_basis === 'hourly' ? 'Hourly rate (R)' : t.pay_basis === 'daily' ? 'Daily rate (R)' : 'Monthly salary (R)'}</span>
-              <input inputMode="decimal" placeholder={t.pay_basis === 'hourly' ? 'e.g. 30,23' : t.pay_basis === 'daily' ? 'e.g. 272,07' : 'e.g. 5 500'} value={txt.rate} onChange={(ev) => setTxt({ ...txt, rate: ev.target.value })} /></label>
-            <label className="field"><span>Ordinary hours per week</span><input inputMode="decimal" value={txt.hours} onChange={(ev) => setTxt({ ...txt, hours: ev.target.value })} /></label>
-            <label className="field"><span>Annual leave (working days / cycle)</span><input inputMode="decimal" value={txt.leave} onChange={(ev) => setTxt({ ...txt, leave: ev.target.value })} /></label>
+              <input type="text" inputMode="decimal" placeholder={t.pay_basis === 'hourly' ? 'e.g. 30,23' : t.pay_basis === 'daily' ? 'e.g. 272,07' : 'e.g. 5 500'} value={txt.rate} onChange={(ev) => setTxt({ ...txt, rate: ev.target.value })} /></label>
+            <label className="field"><span>Ordinary hours per week</span><input type="text" inputMode="decimal" value={txt.hours} onChange={(ev) => setTxt({ ...txt, hours: ev.target.value })} /></label>
+            <label className="field"><span>Annual leave (working days / cycle)</span><input type="text" inputMode="decimal" value={txt.leave} onChange={(ev) => setTxt({ ...txt, leave: ev.target.value })} /></label>
           </div>
           <div className="row"><label className="small"><input type="checkbox" checked={t.uif_applicable} onChange={(ev) => setT({ ...t, uif_applicable: ev.target.checked })} /> UIF applies</label>
             <label className="small"><input type="checkbox" checked={t.paye_applicable} onChange={(ev) => setT({ ...t, paye_applicable: ev.target.checked })} /> PAYE applies</label>
@@ -242,7 +243,7 @@ function TermsTab({ employee, canEdit }: { employee: Employee; canEdit: boolean 
         {canEdit && <div className="row mt">
           <select value={item.kind} onChange={(ev) => setItem({ ...item, kind: ev.target.value })} style={{ width: 160 }}>{['allowance', 'bonus', 'reimbursement', 'advance', 'advance_recovery', 'deduction'].map((k) => <option key={k} value={k}>{k.replace('_', ' ')}</option>)}</select>
           <input placeholder="Description" value={item.description} onChange={(ev) => setItem({ ...item, description: ev.target.value })} style={{ width: 200 }} />
-          <input placeholder="R" inputMode="decimal" value={item.amount} onChange={(ev) => setItem({ ...item, amount: ev.target.value })} style={{ width: 90 }} />
+          <input type="text" placeholder="R" inputMode="decimal" value={item.amount} onChange={(ev) => setItem({ ...item, amount: ev.target.value })} style={{ width: 90 }} />
           <input type="date" value={item.item_date} onChange={(ev) => setItem({ ...item, item_date: ev.target.value })} style={{ width: 150 }} />
           <label className="small"><input type="checkbox" checked={item.recurring} onChange={(ev) => setItem({ ...item, recurring: ev.target.checked })} /> every period</label>
           {['deduction', 'advance_recovery'].includes(item.kind) && <input placeholder="Written consent / order ref (required)" value={item.consent_reference} onChange={(ev) => setItem({ ...item, consent_reference: ev.target.value })} style={{ width: 220 }} />}
@@ -262,7 +263,13 @@ function ConfidentialTab({ employee, canEdit }: { employee: Employee; canEdit: b
   return (
     <div className="card">
       <div className="notice">Confidential (POPIA). Visible only to users with pay access; every view is logged. Never shared with AI services.</div>
-      <div className="grid two">{f('id_number', 'ID number')}{f('passport_number', 'Passport number')}{f('date_of_birth', 'Date of birth (for tax rebates)', 'date')}
+      <div className="grid two">
+        <label className="field"><span>ID number</span><input type="text" disabled={!canEdit} inputMode="numeric" value={v.id_number ?? ''} onChange={(ev) => {
+          const id = ev.target.value || null; const dob = dobFromSaId(id);
+          setC({ ...v, id_number: id, date_of_birth: dob && !v.date_of_birth ? dob : v.date_of_birth });
+        }} />{dobFromSaId(v.id_number) && <span className="small muted">Born {dobFromSaId(v.id_number)!.split('-').reverse().join('/')} (from the ID number)</span>}</label>
+        {f('passport_number', 'Passport number')}
+        <DateField label="Date of birth (for tax rebates)" disabled={!canEdit} value={v.date_of_birth} fromYear={1930} toYear={new Date().getFullYear() - 14} onChange={(d) => setC({ ...v, date_of_birth: d })} />
         {f('tax_number', 'Income tax number')}{f('uif_number', 'UIF reference')}{f('bank_name', 'Bank')}{f('bank_account_holder', 'Account holder')}
         {f('bank_account_number', 'Account number')}{f('bank_branch_code', 'Branch code')}{f('bank_account_type', 'Account type (cheque/savings)')}</div>
       {canEdit && <div className="row">

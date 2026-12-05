@@ -94,8 +94,8 @@ h3 { font-size: 1.02rem; }
 .progress > div { height: 100%; background: var(--blue); }
 
 /* ---------- forms ---------- */
-label.field { display: block; margin-bottom: 12px; }
-label.field > span { display: block; font-weight: 600; margin-bottom: 5px; font-size: .92rem; }
+label.field, div.field { display: block; margin-bottom: 12px; }
+label.field > span, div.field > span { display: block; font-weight: 600; margin-bottom: 5px; font-size: .92rem; }
 input[type=text], input[type=number], input[type=email], input[type=password], input[type=date], input[type=time], input[type=search], select, textarea {
   width: 100%; padding: 11px 12px; border: 1.5px solid var(--line); border-radius: 10px; background: #fff; font-size: 1rem;
 }
