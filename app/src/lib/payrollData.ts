@@ -3,7 +3,7 @@
 import type { Api } from '../data/api';
 import type { Activity, Employee, EmploymentClass, TaskAllocation, WorkLocation } from '../data/types';
 import { addDays, dateRange } from './format';
-import { calculatePayroll, isoDow, type AllocationIn, type CostCentre, type LabourDefault, type AbsenceIn, type AttendanceIn, type ItemIn, type PayFrequency, type PayrollResult, type TermsIn } from './payroll';
+import { calculatePayroll, isoDow, netMinutes, type AllocationIn, type CostCentre, type LabourDefault, type AbsenceIn, type AttendanceIn, type ItemIn, type PayFrequency, type PayrollResult, type TermsIn } from './payroll';
 
 export type EmployeeFilter = 'all' | EmploymentClass;
 
@@ -44,7 +44,7 @@ export function runPayroll(inp: PayrollInputs, p: { start: string; end: string; 
 export function attendanceSummary(inp: PayrollInputs, start: string, end: string) {
   return inp.employees.map((e) => {
     const s = inp.attendance.filter((a) => a.employee_id === e.id && a.work_date >= start && a.work_date <= end && a.status !== 'void');
-    const minutes = s.reduce((t, a) => t + (a.clock_out_at ? Math.max(0, (Date.parse(a.clock_out_at) - Date.parse(a.clock_in_at)) / 60000 - a.unpaid_break_minutes) : 0), 0);
+    const minutes = s.reduce((t, a) => t + (a.clock_out_at ? netMinutes((Date.parse(a.clock_out_at) - Date.parse(a.clock_in_at)) / 60000, a.unpaid_break_minutes) : 0), 0);
     const scheduledDays = dateRange(start, end).filter((d) => e.scheduled_days.includes(isoDow(d)) && d >= e.start_date);
     const present = new Set(s.map((a) => a.work_date));
     const absences = inp.absences.filter((x) => x.employee_id === e.id && x.date >= start && x.date <= end);

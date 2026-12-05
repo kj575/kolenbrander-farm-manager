@@ -8,7 +8,7 @@ import { useApp } from '../App';
 import type { Activity, AttendanceException, AttendanceSession, Employee, ExceptionType, TaskAllocation, WorkLocation } from '../data/types';
 import { blocksOn } from '../lib/calc';
 import { fmtDateLong, fmtTime, saDate, uuid, minutesToHM } from '../lib/format';
-import { isoDow } from '../lib/payroll';
+import { isoDow, netMinutes } from '../lib/payroll';
 import { cached, cacheGet, cacheSet, deviceId, enqueue, localPhoto, savePhoto } from '../offline/outbox';
 import { LiveCamera, PhotoCapture, Stepper, type FaceCheck } from '../components/common';
 
@@ -22,7 +22,7 @@ export const EXCEPTION_LABELS: Record<ExceptionType, string> = {
 };
 export const empName = (e?: Employee | null) => (e ? `${e.known_as || e.first_name} ${e.surname}` : '—');
 const initials = (e: Employee) => `${e.first_name[0] ?? ''}${e.surname[0] ?? ''}`.toUpperCase();
-export const workedMinutes = (a: AttendanceSession) => (a.clock_out_at ? Math.max(0, (Date.parse(a.clock_out_at) - Date.parse(a.clock_in_at)) / 60000 - (a.unpaid_break_minutes || 0)) : 0);
+export const workedMinutes = (a: AttendanceSession) => (a.clock_out_at ? netMinutes((Date.parse(a.clock_out_at) - Date.parse(a.clock_in_at)) / 60000, a.unpaid_break_minutes) : 0);
 
 /** Photo URL for a stored path (local copy first, then a short-lived signed link). */
 export function usePhotoUrl(path: string | null | undefined) {
@@ -157,7 +157,7 @@ export function AttendanceScreen() {
         {capture.mode === 'out' && (
           <div className="card"><div className="step">Unpaid meal break</div>
             <Stepper value={breakMin ?? current.unpaid_break_minutes} onChange={setBreakMin} step={15} max={240} />
-            {(() => { const o = openOf(current.id); return o ? <div className="small muted mt">In since {fmtTime(o.clock_in_at)} · about {minutesToHM(Math.max(0, (Date.now() - Date.parse(o.clock_in_at)) / 60000 - (breakMin ?? current.unpaid_break_minutes)))} worked</div> : null; })()}
+            {(() => { const o = openOf(current.id); return o ? <div className="small muted mt">In since {fmtTime(o.clock_in_at)} · about {minutesToHM(netMinutes((Date.now() - Date.parse(o.clock_in_at)) / 60000, breakMin ?? current.unpaid_break_minutes))} worked</div> : null; })()}
           </div>
         )}
         <CaptureWithRef employee={current} stamp={[empName(current), `${capture.mode === 'in' ? 'IN' : 'OUT'} · ${membership.farm.name}`]} onCapture={save}
@@ -194,7 +194,7 @@ function CaptureWithRef({ employee, stamp, onCapture, onSkip }: { employee: Empl
   const ref = usePhotoUrl(employee.photo_path);
   return (
     <>
-      <LiveCamera key={employee.id} refPhoto={ref} stampLines={stamp} onCapture={onCapture} allowNoCamera faceCheck personName={empName(employee)} />
+      <LiveCamera key={employee.id} refPhoto={ref} stampLines={stamp} onCapture={onCapture} allowNoCamera faceCheck personName={empName(employee)} refExpected={!!employee.photo_path} />
       {onSkip && <button className="btn secondary" style={{ width: '100%' }} onClick={onSkip}>Skip {employee.first_name} for now →</button>}
     </>
   );

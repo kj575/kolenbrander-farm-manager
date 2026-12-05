@@ -212,3 +212,13 @@ describe('leave balances', () => {
     expect(leaveDays('2026-12-14', '2026-12-18', [1, 2, 3, 4, 5], new Set(['2026-12-16']))).toBe(4);
   });
 });
+
+import { netMinutes } from './payroll';
+describe('meal break (BCEA s14)', () => {
+  it('is only deducted from shifts longer than 5 hours', () => {
+    expect(netMinutes(5, 60)).toBe(5);          // a few minutes: paid in full
+    expect(netMinutes(240, 60)).toBe(240);      // 4 hours: no break due
+    expect(netMinutes(300, 60)).toBe(300);      // exactly 5 hours
+    expect(netMinutes(600, 60)).toBe(540);      // 10 hours less 1 hour break
+  });
+});

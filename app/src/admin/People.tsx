@@ -6,7 +6,7 @@ import { Link } from 'react-router-dom';
 import { useApp } from '../App';
 import type { AttendanceSession, Employee, EmployeeConfidential, EmployeeTerms, LeaveRequest } from '../data/types';
 import { addDays, fmtDate, fmtDateTime, fmtNum, fmtTime, minutesToHM, parseAmount, saDate, uuid } from '../lib/format';
-import { isoDow, periodFor, saPublicHolidays } from '../lib/payroll';
+import { isoDow, netMinutes, periodFor, saPublicHolidays } from '../lib/payroll';
 import { leaveBalances, leaveDays } from '../lib/leave';
 import { loadPayrollInputs, runPayroll } from '../lib/payrollData';
 import { enqueue, savePhoto as savePhotoLocal } from '../offline/outbox';
@@ -43,7 +43,7 @@ export function PeopleDashboard() {
   const present = new Set(todayAtt.map((a) => a.employee_id));
   const scheduled = active.filter((e) => e.scheduled_days.includes(isoDow(today)));
   const missingOut = att.filter((a) => a.status === 'open' && (a.work_date < today || Date.now() - Date.parse(a.clock_in_at) > 13 * 3600e3));
-  const hoursToday = todayAtt.reduce((t, a) => t + (a.clock_out_at ? workedMinutes(a) : Math.max(0, (Date.now() - Date.parse(a.clock_in_at)) / 60000 - a.unpaid_break_minutes)), 0) / 60;
+  const hoursToday = todayAtt.reduce((t, a) => t + (a.clock_out_at ? workedMinutes(a) : netMinutes((Date.now() - Date.parse(a.clock_in_at)) / 60000, a.unpaid_break_minutes)), 0) / 60;
   const lastRun = runs[0];
   const nextPay = periodFor('weekly', today).end;
 

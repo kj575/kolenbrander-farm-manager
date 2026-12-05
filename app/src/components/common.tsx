@@ -115,9 +115,9 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]): { data: T | 
  */
 export type FaceCheck = 'match' | 'not_matched' | 'no_reference';
 
-export function LiveCamera({ refPhoto, stampLines, onCapture, onCancel, allowNoCamera, faceCheck, personName }: {
+export function LiveCamera({ refPhoto, stampLines, onCapture, onCancel, allowNoCamera, faceCheck, personName, refExpected }: {
   refPhoto?: string | null; stampLines: string[]; onCapture: (photo: Blob | null, face?: FaceCheck) => void; onCancel?: () => void; allowNoCamera?: boolean;
-  faceCheck?: boolean; personName?: string;
+  faceCheck?: boolean; personName?: string; refExpected?: boolean;   // the person has a profile photo (it may still be loading)
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const [stream, setStream] = useState<MediaStream | null>(null);
@@ -169,7 +169,8 @@ export function LiveCamera({ refPhoto, stampLines, onCapture, onCancel, allowNoC
               <figure><img src={refPhoto} alt="profile" /><figcaption>Profile photo</figcaption></figure>
               <figure><img src={shot.url} alt="now" /><figcaption>Now</figcaption></figure>
             </div>
-          ) : <div className="warn">No profile photo for {personName ?? 'this person'} yet, so there is nothing to compare with. Management can add one under Employees.</div>}
+          ) : refExpected ? <div className="notice">Loading {personName ?? 'the'}'s profile photo… (needs a connection the first time)</div>
+            : <div className="warn">No profile photo for {personName ?? 'this person'} yet, so there is nothing to compare with. Management can add one under Employees.</div>}
           {refPhoto ? <>
             <div className="step" style={{ textAlign: 'center' }}>Is this {personName ?? 'the same person'}?</div>
             <button className="big-btn start" style={{ minHeight: 90, fontSize: '1.3rem' }} onClick={() => onCapture(shot.blob, 'match')}>✓ FACE MATCHES — SAVE</button>
@@ -177,7 +178,12 @@ export function LiveCamera({ refPhoto, stampLines, onCapture, onCancel, allowNoC
               <button className="big-btn white" onClick={() => setShot(null)}>↺ Retake</button>
               <button className="big-btn white" style={{ color: 'var(--red)' }} onClick={() => { if (confirm(`Save anyway? Management will see that the face was NOT confirmed as ${personName ?? 'this person'}.`)) onCapture(shot.blob, 'not_matched'); }}>✗ Doesn't match / not sure</button>
             </div>
-          </> : (
+          </> : refExpected ? (
+            <div className="op-tiles">
+              <button className="big-btn white" onClick={() => setShot(null)}>↺ Retake</button>
+              <button className="big-btn white" onClick={() => onCapture(shot.blob, 'no_reference')}>Profile photo won't load — save without comparing</button>
+            </div>
+          ) : (
             <div className="op-tiles">
               <button className="big-btn white" onClick={() => setShot(null)}>↺ Retake</button>
               <button className="big-btn start" style={{ minHeight: 90, fontSize: '1.3rem' }} onClick={() => onCapture(shot.blob, 'no_reference')}>✓ SAVE</button>

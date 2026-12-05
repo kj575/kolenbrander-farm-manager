@@ -125,7 +125,7 @@ export function nightMinutes(inIso: string, outIso: string, tz: string, nightSta
 
 export function sessionWorkedMinutes(a: AttendanceIn): number {
   if (!a.clock_out_at) return 0;
-  return Math.max(0, (Date.parse(a.clock_out_at) - Date.parse(a.clock_in_at)) / 60000 - (a.unpaid_break_minutes || 0));
+  return netMinutes((Date.parse(a.clock_out_at) - Date.parse(a.clock_in_at)) / 60000, a.unpaid_break_minutes);
 }
 
 // ---------------------------------------------------------------------
@@ -403,4 +403,12 @@ export function allocateLabour(lines: PayrollLine[], allocations: AllocationIn[]
     }
   }
   return { rows: [...acc.values()].sort((a, b) => b.cost - a.cost), warnings };
+}
+
+/** BCEA s14: a meal interval is due after 5 hours of continuous work, so the unpaid break is only
+ *  deducted from shifts longer than 5 hours (a short shift is paid in full). */
+export const MEAL_BREAK_AFTER_MINUTES = 300;
+export function netMinutes(elapsedMinutes: number, unpaidBreakMinutes: number | null | undefined): number {
+  const brk = elapsedMinutes > MEAL_BREAK_AFTER_MINUTES ? (unpaidBreakMinutes || 0) : 0;
+  return Math.max(0, elapsedMinutes - brk);
 }
