@@ -23,6 +23,7 @@ export function PayrollPage() {
   const [period, setPeriod] = useState(periodFor('weekly', addDays(saDate(), -1)));
   const [preview, setPreview] = useState<PayrollResult | null>(null);
   const [skipped, setSkipped] = useState<ReturnType<typeof skippedEmployees>>([]);
+  const [hols, setHols] = useState<{ date: string; name: string }[]>([]);
   const chooseFreq = (f: PayFrequency) => { setFreq(f); setPeriod(periodFor(f, f === 'monthly' ? saDate() : addDays(saDate(), -1))); setPreview(null); setSkipped([]); };
   // start on the pay frequency most employees are paid on
   useEffect(() => { if (!canViewPay) return; let alive = true;
@@ -44,6 +45,7 @@ export function PayrollPage() {
       const inp = await loadPayrollInputs(api, period.start, period.end);
       setPreview(runPayroll(inp, { start: period.start, end: period.end, frequency: freq, filter, timezone: config.farm.timezone, sdlLiable: sdl }));
       setSkipped(skippedEmployees(inp, { start: period.start, end: period.end, frequency: freq, filter }));
+      setHols(inp.holidays.filter((h) => h.date >= period.start && h.date <= period.end));
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
   const saveDraft = async () => {
@@ -75,6 +77,12 @@ export function PayrollPage() {
         </div>
         <p className="small muted">Uses approved attendance, approved leave and the employment terms and statutory rules that applied in this period. Employees are included when their pay frequency matches. Calculations: {ENGINE_VERSION} (deterministic — no AI arithmetic).</p>
         {err && <div className="error">{err}</div>}
+        {preview && period.end > saDate() && (
+          <div className="warn mt" data-testid="payroll-unfinished">
+            <b>This period has not finished yet</b> (it runs to {fmtDate(period.end)}). Only the days worked so far are in. Run the payroll for real at the end of the period.
+            {hols.length > 0 && <> “Other earn.” includes <b>public holiday pay</b> for {hols.map((h) => `${fmtDate(h.date)} (${h.name})`).join(', ')} — paid by law when a public holiday falls on a day the person normally works.</>}
+          </div>)}
+        {preview && period.end <= saDate() && hols.length > 0 && <div className="small muted mt">Public holidays in this period: {hols.map((h) => `${fmtDate(h.date)} (${h.name})`).join(', ')} — paid as “Other earn.” for people who normally work that day.</div>}
         {preview && skipped.length > 0 && (
           <div className="warn mt" data-testid="payroll-skipped">
             <b>{preview.lines.length === 0 ? 'Nobody is in this payroll.' : `${skipped.length} employee(s) not in this payroll:`}</b>
