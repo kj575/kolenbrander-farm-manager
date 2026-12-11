@@ -8,7 +8,9 @@ It is recorded from the FM360 **demo** (no real farm data). To record it again a
 
 ```bash
 cd app && npm run build && npx vite preview --port 4173 &      # demo build (no Supabase settings)
-apt-get install -y espeak-ng mbrola mbrola-us2                  # narration voice
+pip install piper-tts                                            # narration voice (natural, offline)
+curl -LO https://github.com/rhasspy/piper/releases/download/v0.0.2/voice-en-us-lessac-medium.tar.gz && tar xzf voice-en-us-lessac-medium.tar.gz
+export PIPER_MODEL=$PWD/en-us-lessac-medium.onnx
 mkdir -p /tmp/v && cp docs/video/meter*.jpg /tmp/v/ && node docs/video/record-levy-guide.mjs /tmp/v
 # then crop the phone screen (crop=390:664:0:0, scale 2×) and mix the narration (scenes.json) in with ffmpeg
 ```

@@ -15,7 +15,8 @@ let t0 = 0; let n = 0;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function tts(text) {
   const wav = `${OUT}/s${String(++n).padStart(2, '0')}.wav`;
-  execFileSync('espeak-ng', ['-v', 'mb-us2', '-s', '132', '-p', '45', '-w', wav, text]);
+  // natural voice (Piper, en-US lessac), a little slower than normal
+  execFileSync('python3', ['-I', '-m', 'piper', '--model', process.env.PIPER_MODEL, '--length_scale', '1.12', '--sentence_silence', '0.25', '--output_file', wav], { input: text });
   const d = parseFloat(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', wav]).toString());
   return { wav, d };
 }
