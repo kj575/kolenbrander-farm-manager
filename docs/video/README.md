@@ -10,5 +10,5 @@ It is recorded from the FM360 **demo** (no real farm data). To record it again a
 cd app && npm run build && npx vite preview --port 4173 &      # demo build (no Supabase settings)
 apt-get install -y espeak-ng mbrola mbrola-us2                  # narration voice
 mkdir -p /tmp/v && cp docs/video/meter*.jpg /tmp/v/ && node docs/video/record-levy-guide.mjs /tmp/v
-# then mix the narration (scenes.json) into the video with ffmpeg — see the end of the script
+# then crop the phone screen (crop=390:664:0:0, scale 2×) and mix the narration (scenes.json) in with ffmpeg
 ```
